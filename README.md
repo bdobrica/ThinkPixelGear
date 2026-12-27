@@ -18,7 +18,9 @@ go run ./cmd/thinkgear codex
 
 Type a prompt to see its decision ID, recommended slot, model, effort and decisive rule. In a checkout with a README, try “Change the documented flag from 10 to 30.” Then try “Why does that flag sometimes get ignored?” Enter `/why` to see the last decision’s evaluated and skipped rules, weighted scores and cutoffs. Run `go run ./cmd/thinkgear tree` to see the built-in rules and configured ordinary bindings offline.
 
-To try the follow-up rule, enter “The cause is known. The config loader overrides the flag.” followed by “Keep going.” Then enter “Investigate why the flag is ignored. The cause is still unknown.” and repeat “Keep going.” The bundled rubrics recommend low effort for the known fix and high effort for the open investigation. The preview uses cues from your prompts and a few checkout facts. It creates zero threads and submits zero turns.
+To try the follow-up rule, enter “The cause is known. The config loader overrides the flag.” followed by “Keep going.” Then enter “Investigate why the flag is ignored. The cause is still unknown.” and repeat “Keep going.” The bundled rubrics recommend low effort for the known fix and high effort for the open investigation.
+
+The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. The preview keeps every prompt local. The default strict mode requires settings readback. Run `thinkgear codex --single-request` to preview how the requested model and effort would travel with the original input in one request. That mode has no separate pre-submit acknowledgment.
 
 The preview still holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.
 

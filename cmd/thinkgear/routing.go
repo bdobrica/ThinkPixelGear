@@ -92,8 +92,8 @@ type taskState struct {
 }
 
 type routeChoice struct {
-	slot, model, effort string
-	rule, choice        string
+	slot, provider, model, effort string
+	rule, choice                  string
 }
 
 type ruleResult struct {
@@ -112,6 +112,7 @@ type routeDecision struct {
 	scores      [2]float64
 	effortIndex int
 	effortCount int
+	dispatch    string
 }
 
 const followupCondition = "same task with a prior prompt"
@@ -216,6 +217,6 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 		decision.effortIndex, decision.effortCount = min(n-1, int(reasoning*float64(n))), n
 		effort = binding.ReasoningLevels[decision.effortIndex]
 	}
-	decision.routeChoice = routeChoice{ordinarySlots[slot], binding.ID, effort, decisiveRule, decisiveChoice}
+	decision.routeChoice = routeChoice{slot: ordinarySlots[slot], provider: binding.Provider, model: binding.ID, effort: effort, rule: decisiveRule, choice: decisiveChoice}
 	return decision, next
 }

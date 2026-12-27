@@ -16,7 +16,11 @@ func TestCatalogHandshakeAndPagination(t *testing.T) {
 {"id":3,"result":{"data":[{"id":"sample-b","supportedReasoningEfforts":[{"reasoningEffort":"none"}],"defaultReasoningEffort":"none"}],"nextCursor":null}}
 `)
 	var sent bytes.Buffer
-	models, err := readCatalog(from, &sent)
+	server := newAppServer(from, &sent)
+	if err := server.initialize(false); err != nil {
+		t.Fatal(err)
+	}
+	models, err := server.catalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +76,11 @@ func TestCatalogErrorOmitsServerDetails(t *testing.T) {
 	from := strings.NewReader(`{"id":1,"result":{}}
 {"id":2,"error":{"code":-32600,"message":"synthetic-secret","data":{"key":"synthetic-secret"}}}
 `)
-	_, err := readCatalog(from, io.Discard)
+	server := newAppServer(from, io.Discard)
+	if err := server.initialize(false); err != nil {
+		t.Fatal(err)
+	}
+	_, err := server.catalog()
 	if err == nil || err.Error() != "model/list: App Server RPC error -32600" {
 		t.Fatalf("unexpected error: %v", err)
 	}

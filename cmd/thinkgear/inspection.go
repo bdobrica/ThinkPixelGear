@@ -79,5 +79,8 @@ func (d routeDecision) explain() string {
 	} else {
 		fmt.Fprint(&out, "\n  Fixed or catalog-default effort")
 	}
+	if d.dispatch != "" {
+		fmt.Fprintf(&out, "\n  %s", d.dispatch)
+	}
 	return out.String()
 }

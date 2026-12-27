@@ -23,8 +23,16 @@ type catalogModel struct {
 }
 
 func codexCatalog(ctx context.Context) ([]catalogModel, error) {
+	server, err := openAppServer(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	defer server.close()
+	return server.catalog()
+}
+
+func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "codex", "app-server", "--stdio")
 	// Child stderr can include local configuration details. Report RPC status
@@ -40,63 +48,80 @@ func codexCatalog(ctx context.Context) ([]catalogModel, error) {
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("open App Server input: %w", err)
 	}
-	defer stdin.Close()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cancel()
+		stdin.Close()
 		return nil, fmt.Errorf("open App Server output: %w", err)
 	}
-	defer stdout.Close()
 	if err := cmd.Start(); err != nil {
+		cancel()
+		stdin.Close()
+		stdout.Close()
 		if errors.Is(err, exec.ErrNotFound) {
 			return nil, errors.New("Codex CLI not found on PATH")
 		}
 		return nil, fmt.Errorf("start Codex App Server: %w", err)
 	}
-	// Give the server time to exit on EOF, then let CommandContext stop it.
-	defer func() {
-		stdin.Close()
-		stop := time.AfterFunc(2*time.Second, cancel)
-		defer stop.Stop()
-		_ = cmd.Wait()
-	}()
 	stop := context.AfterFunc(ctx, func() {
 		stdin.Close()
 		stdout.Close()
 	})
-	defer stop()
-
-	models, err := readCatalog(stdout, stdin)
-	if ctx.Err() != nil {
-		return nil, fmt.Errorf("read Codex catalog: %w", ctx.Err())
+	server := newAppServer(stdout, stdin)
+	server.cancel = cancel
+	server.close = func() {
+		// Give the server time to exit on EOF, then stop it.
+		defer cancel()
+		defer stop()
+		stdin.Close()
+		timer := time.AfterFunc(2*time.Second, cancel)
+		defer timer.Stop()
+		_ = cmd.Wait()
 	}
-	return models, err
+	if err := server.initialize(experimental); err != nil {
+		server.close()
+		return nil, err
+	}
+	return server, nil
 }
 
 type appServer struct {
 	input  *json.Encoder
 	output *bufio.Scanner
 	nextID int
+	cancel context.CancelFunc
+	close  func()
 }
 
-func readCatalog(from io.Reader, to io.Writer) ([]catalogModel, error) {
-	server := appServer{input: json.NewEncoder(to), output: bufio.NewScanner(from)}
+func newAppServer(from io.Reader, to io.Writer) *appServer {
+	server := &appServer{input: json.NewEncoder(to), output: bufio.NewScanner(from)}
 	server.output.Buffer(make([]byte, 4096), 4<<20)
+	return server
+}
 
-	var initialized struct{}
-	err := server.call("initialize", map[string]any{
+func (s *appServer) initialize(experimental bool) error {
+	params := map[string]any{
 		"clientInfo": map[string]string{
 			"name": "thinkgear", "title": "ThinkPixelGear", "version": "0.1.0",
 		},
-	}, &initialized)
-	if err != nil {
-		return nil, err
 	}
-	if err := server.input.Encode(map[string]string{"method": "initialized"}); err != nil {
-		return nil, fmt.Errorf("send initialized: %w", err)
+	if experimental {
+		params["capabilities"] = map[string]bool{"experimentalApi": true}
 	}
+	var initialized struct{}
+	if err := s.call("initialize", params, &initialized); err != nil {
+		return err
+	}
+	if err := s.input.Encode(map[string]string{"method": "initialized"}); err != nil {
+		return fmt.Errorf("send initialized: %w", err)
+	}
+	return nil
+}
 
+func (s *appServer) catalog() ([]catalogModel, error) {
 	var models []catalogModel
 	seenCursors := make(map[string]bool)
 	params := struct {
@@ -108,7 +133,7 @@ func readCatalog(from io.Reader, to io.Writer) ([]catalogModel, error) {
 			Data       []catalogModel `json:"data"`
 			NextCursor *string        `json:"nextCursor"`
 		}
-		if err := server.call("model/list", params, &page); err != nil {
+		if err := s.call("model/list", params, &page); err != nil {
 			return nil, err
 		}
 		if page.Data == nil {
@@ -128,6 +153,10 @@ func readCatalog(from io.Reader, to io.Writer) ([]catalogModel, error) {
 }
 
 func (s *appServer) call(method string, params, result any) error {
+	if s.cancel != nil {
+		timer := time.AfterFunc(30*time.Second, s.cancel)
+		defer timer.Stop()
+	}
 	s.nextID++
 	if err := s.input.Encode(map[string]any{
 		"method": method, "id": s.nextID, "params": params,

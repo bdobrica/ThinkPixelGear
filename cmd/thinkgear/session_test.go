@@ -43,6 +43,7 @@ while IFS= read -r line; do
     case "$line" in
         *'"method":"initialize"'*) printf '%s\n' '{"id":1,"result":{}}';;
         *'"method":"model/list"'*) printf '%s\n' '{"id":2,"result":{"data":` + string(catalog) + `}}';;
+        *'"method":"thread/start"'*) printf '%s\n' '{"id":3,"result":{"thread":{"id":"fixture-thread","modelProvider":"openai","status":{"type":"idle"}}}}';;
     esac
 done
 `
@@ -70,13 +71,15 @@ done
 		t.Fatal(err)
 	}
 	for message, count := range map[string]int{
-		"Ordinary preview. No Codex thread or turn is active.":                             2,
+		"Ordinary preview. No Codex thread or turn is active.":                             1,
+		"Ordinary preview. Codex thread fixture-thread is idle.":                           1,
 		"No routing decision yet.":                                                         3,
 		"Held locally. The prompt appears to contain a credential.":                        2,
 		"Held locally. The prompt names a protected path.":                                 2,
 		"Held locally. " + sensitiveHold:                                                   1,
 		"Held locally. " + privateHold:                                                     4,
 		"Prompt passed local checks.":                                                      6,
+		"Held locally. strict mode requires settings readback, which is unavailable.":      10,
 		"Recommendation · low slot · gpt-6-luna · low effort (scope · one_known_edit)":     1,
 		"Recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":       1,
 		"Decision t3 · low slot · gpt-6-luna · low effort (followup · known_fix)":          2,
@@ -116,7 +119,9 @@ done
 		}
 		methods = append(methods, request.Method)
 	}
-	if !slices.Equal(methods, []string{"initialize", "initialized", "model/list"}) {
+	if !slices.Equal(methods, []string{"initialize", "initialized", "model/list",
+		"initialize", "initialized", "model/list", "thread/start",
+		"initialize", "initialized", "model/list", "thread/start"}) {
 		t.Fatalf("unexpected App Server requests: %v", methods)
 	}
 }

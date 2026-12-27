@@ -26,6 +26,11 @@ type promptSession struct {
 	task             taskState
 	lastDecision     routeDecision
 	nextDecisionID   int
+	cwd              string
+	singleRequest    bool
+	server           *appServer
+	thread           codexThread
+	threadStartErr   error
 }
 
 func (s *promptSession) holdReason() string {
@@ -96,6 +101,9 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		if reason := s.holdReason(); reason != "" {
 			return "Held locally. " + reason, false
 		}
+		if s.thread.ID != "" {
+			return "Ordinary preview. Codex thread " + s.thread.ID + " is idle.", false
+		}
 		return "Ordinary preview. No Codex thread or turn is active.", false
 	case "/why":
 		if s.lastDecision.id != 0 {
@@ -165,21 +173,29 @@ func (s *promptSession) previewPrompt(input string) (string, error) {
 	if reason != "" {
 		return "Held locally. " + reason, nil
 	}
-	if s.setupOrdinary != nil {
-		if err := s.setupOrdinary(); err != nil {
-			return "", err
-		}
+	if err := s.setupOrdinary(); err != nil {
+		return "", err
 	}
 	s.lastDecision, s.task = s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
 	s.nextDecisionID++
 	s.lastDecision.id = s.nextDecisionID
+	s.lastDecision.dispatch = s.previewDispatch(input, s.lastDecision)
 	return fmt.Sprintf("Prompt passed local checks. Recommendation · %s · t%d", s.lastDecision.String(), s.lastDecision.id) +
-		"\nCodex submission is unavailable in the preview.", nil
+		"\n" + s.lastDecision.dispatch + "\nCodex submission is unavailable in the preview.", nil
 }
 
 func (s *promptSession) requestPrivacy() string {
+	s.closeOrdinary()
 	s.privateRequested = true
 	s.sensitiveOnce, s.sensitivePinned = false, false
 	s.task, s.lastDecision = taskState{}, routeDecision{}
 	return "Held locally. " + privateHold
+}
+
+func (s *promptSession) closeOrdinary() {
+	if s.server != nil {
+		s.server.close()
+		s.server = nil
+	}
+	s.thread, s.threadStartErr = codexThread{}, nil
 }

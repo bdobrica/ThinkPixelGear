@@ -18,13 +18,14 @@ func main() {
 }
 
 func run(args []string, out, errOut io.Writer) int {
-	const usage = `Usage: thinkgear [--config FILE] codex [--private]
+	const usage = `Usage: thinkgear [--config FILE] codex [--private|--single-request]
        thinkgear codex --catalog
        thinkgear [--config FILE] tree
        thinkgear [--config FILE] config init|path
 
 codex           Check ordinary slots and open a local prompt preview.
 codex --private Open the preview with ordinary submissions held.
+codex --single-request Preview selection without pre-submit acknowledgment.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the built-in routing tree offline.
 config init     Create the default user policy if it is absent.
@@ -57,6 +58,8 @@ config path     Print the user policy path.
 		command = "codex"
 	case slices.Equal(args, []string{"codex", "--private"}):
 		command = "codex --private"
+	case slices.Equal(args, []string{"codex", "--single-request"}):
+		command = "codex --single-request"
 	case slices.Equal(args, []string{"codex", "--catalog"}) && explicitPath == "":
 		command = "codex --catalog"
 	default:
@@ -112,22 +115,38 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		disclosure:       disclosure,
 		checkoutHold:     disclosure.checkCheckout(),
 		privateRequested: command == "codex --private",
+		singleRequest:    command == "codex --single-request",
+		cwd:              cwd,
 	}
+	defer session.closeOrdinary()
+	rubrics, err := bundledRubrics()
+	if err != nil {
+		return err
+	}
+	session.rubrics = rubrics
 	session.setupOrdinary = func() error {
-		rubrics, err := bundledRubrics()
+		if session.server != nil {
+			return nil
+		}
+		// Slot setup can have saved remaps before a privacy transition.
+		current, err := initializePolicy(path)
 		if err != nil {
 			return err
 		}
-		models, err := loadCodexCatalog()
+		server, err := openAppServer(context.Background(), false)
 		if err != nil {
 			return err
 		}
-		bindings, err := configureOrdinarySlots(path, p, models, input, out, prompts)
+		session.server = server
+		models, err := server.catalog()
 		if err != nil {
 			return err
 		}
-		session.rubrics, session.bindings = rubrics, bindings
-		session.setupOrdinary = nil
+		bindings, err := configureOrdinarySlots(path, current, models, input, out, prompts)
+		if err != nil {
+			return err
+		}
+		session.bindings = bindings
 		return nil
 	}
 	if session.holdReason() == "" {

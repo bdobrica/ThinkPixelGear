@@ -288,11 +288,15 @@ reasoning_levels = []
 
 [privacy]
 on_exit = "reset"
+# Set archive_recipient to a native age public recipient.
+# ollama_models defaults to the user's ~/.ollama/models.
 ```
 
 Privacy answers “Where may this work run?” Evaluate this local yes-or-no condition before the first network call. Never include it in a weighted score. The launcher owns the mode across turns, tool calls and retries. Privacy stays on until an explicit exit succeeds. A `sensitive` topic can still be private. When both apply, only the local destination is eligible. Local rules may choose its reasoning effort. No score, cache hit, pin, classifier or retry may choose a remote destination.
 
 ### Enter and work locally
+
+The first profile targets Linux with unprivileged Bubblewrap namespaces, a trusted Ollama installation with Responses support, the Codex CLI, and age. Configure `privacy.archive_recipient` with a native age public recipient. The ordinary agent must have no access to the matching identity. Run `thinkgear doctor` before using the profile. It probes a new loopback-only namespace, the local tool executables, the archive recipient, and Ollama's installed model metadata. No configured host endpoint is reused.
 
 1. **Enter before disclosure.** Support `thinkgear codex --private` at startup and `/privacy on` while idle. A user-configured local-only project or input rule may also require entry. Accept these controls in the launcher before passing a prompt to the host. Wait for or cancel outstanding work and confirm completion. Never forward a queued prompt across a change of mode. Stop the previous host and clear ordinary pins and task state. Display `PRIVATE`, the provider, model and working directory only after verification.
 2. **Verify the destination.** Use an installed model from a dedicated local profile. [Codex supports Ollama and LM Studio](https://learn.chatgpt.com/docs/config-file/config-advanced). Loopback alone proves little because a local server can forward to a cloud backend. For [Ollama](https://docs.ollama.com/faq), verify a local model and local-only mode, such as `OLLAMA_NO_CLOUD=1` on the server. No automatic downloads or remote fallbacks. If the model or isolation is unavailable, keep the prompt local and explain why.

@@ -25,6 +25,9 @@ type promptSession struct {
 	disclosure                disclosureCheck
 	checkoutHold              string
 	privateRequested          bool
+	privateProblem            string
+	privateLock               string
+	privateGuard              *os.File
 	sensitiveOnce             bool
 	pin                       modelPin
 	setupOrdinary             func(policy) error
@@ -55,6 +58,9 @@ type promptSession struct {
 func (s *promptSession) holdReason() string {
 	switch {
 	case s.privateRequested:
+		if s.privateProblem != "" {
+			return privateHold + " " + s.privateProblem + "."
+		}
 		return privateHold
 	case s.checkoutHold != "":
 		return s.checkoutHold
@@ -149,8 +155,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		case "on":
 			return s.requestPrivacy(), false
 		case "off":
-			s.privateRequested = false
-			return "Private request cleared.", false
+			return s.resetPrivacy(), false
 		default:
 			return "Use /privacy on or /privacy off.", false
 		}
@@ -201,6 +206,15 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 
 func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {
 	defer func() { s.historyGrant = historyGrant{} }()
+	if !s.privateRequested && s.privateLock != "" {
+		if locked, err := privateLockPresent(s.privateLock); locked {
+			s.enterPrivacyHold()
+			s.privateProblem = "Reset or start a fresh private session"
+			if err != nil {
+				s.privateProblem = err.Error()
+			}
+		}
+	}
 	reason := s.holdReason()
 	pin, source := s.pin, "pin"
 	if s.sensitiveOnce {
@@ -333,12 +347,78 @@ func (s *promptSession) reloadPolicy() (policy, error) {
 }
 
 func (s *promptSession) requestPrivacy() string {
+	s.enterPrivacyHold()
+	s.privateProblem = ""
+	if s.privateLock != "" {
+		if err := s.verifyPrivacyEntry(); err != nil {
+			s.privateProblem = err.Error()
+		}
+	}
+	return "Held locally. " + s.holdReason()
+}
+
+func (s *promptSession) enterPrivacyHold() {
 	s.closeOrdinary()
 	s.privateRequested = true
 	s.sensitiveOnce, s.pin = false, modelPin{}
 	s.task, s.lastDecision = taskState{}, routeDecision{}
 	s.specifications = specificationCache{}
-	return "Held locally. " + privateHold
+}
+
+func (s *promptSession) verifyPrivacyEntry() error {
+	p, err := s.reloadPolicy()
+	if err != nil {
+		return err
+	}
+	d, err := newDisclosureCheck(s.cwd, p.Sharing.ProtectedPaths)
+	if err != nil {
+		return err
+	}
+	profile, err := p.privateProfile(s.policyPath, d)
+	if err != nil {
+		return err
+	}
+	if s.privateGuard == nil {
+		s.privateGuard, err = acquirePrivacyGuard(s.privateLock)
+		if err != nil {
+			return err
+		}
+	}
+	if err := setPrivacyLock(s.privateLock); err != nil {
+		return err
+	}
+	return checkPrivateRuntime(context.Background(), profile)
+}
+
+func (s *promptSession) resetPrivacy() string {
+	if s.privateLock != "" {
+		locked, err := privateLockPresent(s.privateLock)
+		if err != nil {
+			return "Held locally. " + err.Error() + "."
+		}
+		if locked && s.privateGuard == nil {
+			s.privateGuard, err = acquirePrivacyGuard(s.privateLock)
+			if err != nil {
+				return "Held locally. " + err.Error() + "."
+			}
+		}
+		if locked {
+			if err := clearPrivacyLock(s.privateLock); err != nil {
+				return "Held locally. " + err.Error() + "."
+			}
+		}
+	}
+	s.releasePrivacyGuard()
+	s.privateRequested = false
+	s.privateProblem = ""
+	return "Private request cleared."
+}
+
+func (s *promptSession) releasePrivacyGuard() {
+	if s.privateGuard != nil {
+		_ = s.privateGuard.Close()
+		s.privateGuard = nil
+	}
 }
 
 func (s *promptSession) closeOrdinary() {

@@ -122,6 +122,8 @@ If both apply, privacy wins. If you request private mode without configuring it,
 
 ## Work privately
 
+Run `thinkgear doctor` from the checkout to check the private profile. It uses Linux Bubblewrap, the installed Codex CLI, Ollama with a preloaded tool-capable model, and age. Enable `privacy` in the trusted user policy and configure [the private binding and archive recipient](PLAN.md#privacy-mode). Keep the age identity offline or protected separately from the ordinary agent.
+
 Suppose you need to diagnose a customer log locally, then ask a cloud model to help write a regression test. Enable `privacy` and configure the local model once. The proposed launcher provides three controls.
 
 | Command | What happens |

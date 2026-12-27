@@ -90,7 +90,9 @@ type policy struct {
 		CrossProviderHistory string  `toml:"cross_provider_history"`
 	} `toml:"switching"`
 	Privacy struct {
-		OnExit string `toml:"on_exit"`
+		OnExit           string `toml:"on_exit"`
+		OllamaModels     string `toml:"ollama_models"`
+		ArchiveRecipient string `toml:"archive_recipient"`
 	} `toml:"privacy"`
 }
 

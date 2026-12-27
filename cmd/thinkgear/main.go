@@ -15,6 +15,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "__private-runtime" {
+		os.Exit(privateRuntimeMain(os.Args[2:]))
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -22,6 +25,7 @@ func run(args []string, out, errOut io.Writer) int {
 	const usage = `Usage: thinkgear [--config FILE] codex [--private|--single-request]
        thinkgear codex --catalog
        thinkgear [--config FILE] tree
+       thinkgear [--config FILE] doctor
        thinkgear [--config FILE] config init|path|validate
 
 codex           Check ordinary slots and open a Codex session.
@@ -29,6 +33,7 @@ codex --private Open the session with ordinary submissions held.
 codex --single-request Submit the selection with the prompt in one request.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
+doctor          Verify the offline private profile without opening a session.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
 config validate Check the user policy offline.
@@ -58,6 +63,8 @@ config validate Check the user policy offline.
 		command = "config validate"
 	case slices.Equal(args, []string{"tree"}):
 		command = "tree"
+	case slices.Equal(args, []string{"doctor"}):
+		command = "doctor"
 	case slices.Equal(args, []string{"codex"}):
 		command = "codex"
 	case slices.Equal(args, []string{"codex", "--private"}):
@@ -97,6 +104,9 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		_, err := fmt.Fprintln(out, path)
 		return err
 	}
+	if command == "doctor" {
+		return runDoctor(path, out)
+	}
 	if command == "config validate" {
 		if _, err := readPolicy(path); err != nil {
 			return err
@@ -120,6 +130,11 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	if err != nil {
 		return err
 	}
+	lock, err := privateLockPath(disclosure)
+	if err != nil {
+		return err
+	}
+	locked, lockErr := privateLockPresent(lock)
 	input := bufio.NewScanner(in)
 	input.Buffer(make([]byte, 4096), 64<<10)
 	session := promptSession{
@@ -131,8 +146,19 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		currentPolicy:    p,
 		jevClient:        jevHTTPClient,
 		cwd:              cwd,
+		privateLock:      lock,
 	}
 	defer session.closeOrdinary()
+	defer session.releasePrivacyGuard()
+	if command == "codex --private" && lockErr == nil {
+		session.requestPrivacy()
+	} else if locked {
+		session.enterPrivacyHold()
+		session.privateProblem = "Reset or start a fresh private session"
+		if lockErr != nil {
+			session.privateProblem = lockErr.Error()
+		}
+	}
 	var configured ordinaryBindings
 	session.setupOrdinary = func(current policy) error {
 		if session.server != nil && reflect.DeepEqual(configured, current.Models.ordinaryBindings) {

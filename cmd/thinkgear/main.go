@@ -23,9 +23,9 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear [--config FILE] tree
        thinkgear [--config FILE] config init|path
 
-codex           Check ordinary slots and open a local prompt preview.
-codex --private Open the preview with ordinary submissions held.
-codex --single-request Preview selection without pre-submit acknowledgment.
+codex           Check ordinary slots and open a Codex session.
+codex --private Open the session with ordinary submissions held.
+codex --single-request Submit the selection with the prompt in one request.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the built-in routing tree offline.
 config init     Create the default user policy if it is absent.

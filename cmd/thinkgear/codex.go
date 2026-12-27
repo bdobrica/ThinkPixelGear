@@ -35,6 +35,7 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	cmd := exec.CommandContext(ctx, "codex", "app-server", "--stdio")
+	isolateInterrupts(cmd)
 	// Child stderr can include local configuration details. Report RPC status
 	// and transport errors without forwarding the child's diagnostic stream.
 	env := cmd.Environ()
@@ -73,6 +74,9 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 	server := newAppServer(stdout, stdin)
 	server.cancel = cancel
 	server.close = func() {
+		if server.stopReading != nil {
+			close(server.stopReading)
+		}
 		// Give the server time to exit on EOF, then stop it.
 		defer cancel()
 		defer stop()
@@ -89,11 +93,30 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 }
 
 type appServer struct {
-	input  *json.Encoder
-	output *bufio.Scanner
-	nextID int
-	cancel context.CancelFunc
-	close  func()
+	input          *json.Encoder
+	output         *bufio.Scanner
+	nextID         int
+	cancel         context.CancelFunc
+	close          func()
+	messages       <-chan rpcRead
+	stopReading    chan struct{}
+	lateInterrupts map[string]bool
+}
+
+type rpcMessage struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+type rpcRead struct {
+	message rpcMessage
+	err     error
 }
 
 type rpcError struct {
@@ -130,7 +153,7 @@ func (s *appServer) initialize(experimental bool) error {
 	if err := s.call("initialize", params, &initialized); err != nil {
 		return err
 	}
-	if err := s.input.Encode(map[string]string{"method": "initialized"}); err != nil {
+	if err := s.write(map[string]string{"method": "initialized"}); err != nil {
 		return fmt.Errorf("send initialized: %w", err)
 	}
 	return nil
@@ -172,49 +195,121 @@ func (s *appServer) call(method string, params, result any) error {
 		timer := time.AfterFunc(30*time.Second, s.cancel)
 		defer timer.Stop()
 	}
-	s.nextID++
-	if err := s.input.Encode(map[string]any{
-		"method": method, "id": s.nextID, "params": params,
-	}); err != nil {
-		return fmt.Errorf("send %s: %w", method, err)
+	id, err := s.send(method, params)
+	if err != nil {
+		return err
 	}
-
-	for s.output.Scan() {
-		var reply struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
+	for {
+		var read rpcRead
+		if s.messages == nil {
+			read = s.scanMessage()
+		} else {
+			read = receiveMessage(s.messages)
 		}
-		if err := json.Unmarshal(s.output.Bytes(), &reply); err != nil {
-			return fmt.Errorf("%s: invalid App Server message", method)
+		if read.err != nil {
+			return fmt.Errorf("read %s: %w", method, read.err)
 		}
+		reply := read.message
 		if reply.Method != "" {
 			if len(reply.ID) != 0 {
-				return fmt.Errorf("%s: unexpected App Server request", method)
+				if err := s.unsupportedRequest(reply.ID); err != nil {
+					return err
+				}
 			}
 			continue
 		}
-		if string(reply.ID) != strconv.Itoa(s.nextID) {
+		if s.discardLateInterrupt(reply.ID) {
+			continue
+		}
+		if string(reply.ID) != id {
 			return fmt.Errorf("%s: unexpected App Server response ID", method)
 		}
-		if reply.Error != nil {
-			code := reply.Error.Code
-			// Codex also reports unknown methods as an invalid request.
-			unavailable := code == -32601 || code == -32600 &&
-				strings.HasPrefix(reply.Error.Message, "Invalid request: unknown variant `"+method+"`,")
-			return &rpcError{method: method, code: code, unavailable: unavailable}
-		}
-		if len(reply.Result) == 0 || string(reply.Result) == "null" || json.Unmarshal(reply.Result, result) != nil {
-			return fmt.Errorf("%s: invalid App Server result", method)
-		}
-		return nil
+		return reply.decodeResult(method, result)
 	}
-	if err := s.output.Err(); err != nil {
-		return fmt.Errorf("read %s: %w", method, err)
+}
+
+func (s *appServer) send(method string, params any) (string, error) {
+	s.nextID++
+	err := s.write(map[string]any{"method": method, "id": s.nextID, "params": params})
+	if err != nil {
+		return "", fmt.Errorf("send %s: %w", method, err)
 	}
-	return fmt.Errorf("read %s: App Server closed the connection", method)
+	return strconv.Itoa(s.nextID), nil
+}
+
+func (s *appServer) write(message any) error {
+	if s.cancel != nil {
+		timer := time.AfterFunc(30*time.Second, s.cancel)
+		defer timer.Stop()
+	}
+	return s.input.Encode(message)
+}
+
+func (s *appServer) unsupportedRequest(id json.RawMessage) error {
+	return s.write(map[string]any{"id": id, "error": map[string]any{
+		"code": -32601, "message": "Client does not support this request",
+	}})
+}
+
+func (m rpcMessage) decodeResult(method string, result any) error {
+	if m.Error != nil {
+		code := m.Error.Code
+		// Codex also reports unknown methods as an invalid request.
+		unavailable := code == -32601 || code == -32600 &&
+			strings.HasPrefix(m.Error.Message, "Invalid request: unknown variant `"+method+"`,")
+		return &rpcError{method: method, code: code, unavailable: unavailable}
+	}
+	if len(m.Result) == 0 || string(m.Result) == "null" || json.Unmarshal(m.Result, result) != nil {
+		return fmt.Errorf("%s: invalid App Server result", method)
+	}
+	return nil
+}
+
+func (s *appServer) discardLateInterrupt(id json.RawMessage) bool {
+	if !s.lateInterrupts[string(id)] {
+		return false
+	}
+	delete(s.lateInterrupts, string(id))
+	return true
+}
+
+func (s *appServer) scanMessage() rpcRead {
+	if !s.output.Scan() {
+		return rpcRead{err: errors.New("App Server closed the connection or sent an unreadable frame")}
+	}
+	var message rpcMessage
+	if json.Unmarshal(s.output.Bytes(), &message) != nil {
+		return rpcRead{err: errors.New("invalid App Server message")}
+	}
+	return rpcRead{message: message}
+}
+
+func (s *appServer) startReading() {
+	if s.messages != nil {
+		return
+	}
+	messages := make(chan rpcRead)
+	s.messages = messages
+	s.stopReading = make(chan struct{})
+	go func() {
+		defer close(messages)
+		for {
+			read := s.scanMessage()
+			select {
+			case messages <- read:
+			case <-s.stopReading:
+				return
+			}
+			if read.err != nil {
+				return
+			}
+		}
+	}()
+}
+
+func receiveMessage(messages <-chan rpcRead) rpcRead {
+	if read, ok := <-messages; ok {
+		return read
+	}
+	return rpcRead{err: errors.New("App Server closed the connection")}
 }

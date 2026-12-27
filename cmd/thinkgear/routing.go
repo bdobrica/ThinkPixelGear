@@ -115,6 +115,7 @@ type routeDecision struct {
 	dispatch        string
 	configured      modelSettings
 	settingsChanged bool
+	turn            hostTurn
 }
 
 const followupCondition = "same task with a prior prompt"

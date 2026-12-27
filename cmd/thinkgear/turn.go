@@ -1,0 +1,285 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const turnReplyTimeout = 30 * time.Second
+
+type hostTurn struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+
+func (t hostTurn) String() string {
+	return fmt.Sprintf("Codex turn %s · %s.", t.ID, t.Status)
+}
+
+type turnEvent struct {
+	ThreadID  string          `json:"threadId"`
+	TurnID    string          `json:"turnId"`
+	RequestID json.RawMessage `json:"requestId"`
+	ItemID    string          `json:"itemId"`
+	Delta     string          `json:"delta"`
+	Turn      hostTurn        `json:"turn"`
+	Item      struct {
+		ID      string          `json:"id"`
+		Type    string          `json:"type"`
+		Text    string          `json:"text"`
+		Changes json.RawMessage `json:"changes"`
+	} `json:"item"`
+}
+
+type liveTurn struct {
+	server          *appServer
+	threadID, id    string
+	out             io.Writer
+	approvalNumber  *int
+	approvals       []turnApproval
+	fileChanges     map[string]json.RawMessage
+	streamed        map[string]bool
+	answerOpen      bool
+	cancelRequested bool
+	interruptID     string
+}
+
+func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int) (hostTurn, error) {
+	s.startReading()
+	requestID, err := s.send("turn/start", params)
+	if err != nil {
+		return hostTurn{}, fmt.Errorf("Codex delivery unknown: %w", err)
+	}
+	turn := liveTurn{
+		server: s, threadID: params.ThreadID, out: out, approvalNumber: approvalNumber,
+		streamed: make(map[string]bool), fileChanges: make(map[string]json.RawMessage),
+	}
+	queued, err := turn.waitForStart(requestID, interrupt)
+	if err != nil {
+		return hostTurn{}, fmt.Errorf("Codex delivery unknown: %w", err)
+	}
+	status, err := turn.waitForCompletion(queued, in, interrupt)
+	if err != nil {
+		_ = turn.breakLine()
+		return hostTurn{ID: turn.id}, fmt.Errorf("Codex turn outcome unknown: %w", err)
+	}
+	return hostTurn{ID: turn.id, Status: status}, nil
+}
+
+func (t *liveTurn) waitForStart(requestID string, interrupt <-chan os.Signal) ([]rpcMessage, error) {
+	timer := time.NewTimer(turnReplyTimeout)
+	defer timer.Stop()
+	var queued []rpcMessage
+	var queuedBytes int
+	for {
+		select {
+		case <-timer.C:
+			return nil, errors.New("timed out waiting for turn/start")
+		case <-interrupt:
+			t.cancelRequested = true
+		case read, ok := <-t.server.messages:
+			if read.err != nil || !ok {
+				return nil, errors.New("lost the App Server connection before turn/start reply")
+			}
+			msg := read.message
+			if msg.Method != "" {
+				var event struct {
+					ThreadID string `json:"threadId"`
+				}
+				if json.Unmarshal(msg.Params, &event) == nil && event.ThreadID == t.threadID {
+					queuedBytes += len(msg.Params)
+					if len(queued) == 64 || queuedBytes > 4<<20 {
+						return nil, errors.New("too many events before turn/start reply")
+					}
+					queued = append(queued, msg)
+				} else if len(msg.ID) != 0 {
+					if err := t.server.unsupportedRequest(msg.ID); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			}
+			if t.server.discardLateInterrupt(msg.ID) {
+				continue
+			}
+			if string(msg.ID) != requestID {
+				return nil, errors.New("unexpected App Server response before turn/start reply")
+			}
+			var result struct{ Turn hostTurn }
+			if err := msg.decodeResult("turn/start", &result); err != nil {
+				return nil, err
+			}
+			if !validBindingValue(result.Turn.ID) {
+				return nil, errors.New("turn/start: Codex did not return a turn ID")
+			}
+			t.id = result.Turn.ID
+			return queued, nil
+		}
+	}
+}
+
+func (t *liveTurn) waitForCompletion(queued []rpcMessage, in *promptInput, interrupt <-chan os.Signal) (string, error) {
+	for _, msg := range queued {
+		if status, err := t.handleEvent(msg); status != "" || err != nil {
+			return status, err
+		}
+	}
+	var cancelTimer *time.Timer
+	var cancelDeadline <-chan time.Time
+	defer func() {
+		if cancelTimer != nil {
+			cancelTimer.Stop()
+		}
+	}()
+	for {
+		// Prefer a pending interrupt over opening another approval prompt.
+		select {
+		case <-interrupt:
+			t.cancelRequested = true
+		default:
+		}
+		if t.cancelRequested && cancelTimer == nil {
+			if err := t.requestInterrupt(); err != nil {
+				return "", err
+			}
+			cancelTimer = time.NewTimer(turnReplyTimeout)
+			cancelDeadline = cancelTimer.C
+		}
+		var approvalInput <-chan promptLine
+		if len(t.approvals) != 0 && !t.cancelRequested {
+			approvalInput = in.request()
+		}
+		select {
+		case <-interrupt:
+			t.cancelRequested = true
+		case <-cancelDeadline:
+			return "", errors.New("timed out waiting for turn/completed after cancellation")
+		case line := <-approvalInput:
+			in.pending = nil
+			if err := t.answerApproval(line); err != nil {
+				return "", err
+			}
+		case read, ok := <-t.server.messages:
+			if read.err != nil || !ok {
+				return "", errors.New("lost the App Server connection before turn/completed")
+			}
+			if status, err := t.handleEvent(read.message); status != "" || err != nil {
+				return status, err
+			}
+		}
+	}
+}
+
+func (t *liveTurn) requestInterrupt() error {
+	id, err := t.server.send("turn/interrupt", map[string]string{"threadId": t.threadID, "turnId": t.id})
+	if err != nil {
+		return err
+	}
+	t.interruptID = id
+	return t.note("Cancellation requested. Waiting for Codex to finish the turn.")
+}
+
+func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
+	if msg.Method == "" {
+		if t.server.discardLateInterrupt(msg.ID) {
+			return "", nil
+		}
+		if t.interruptID == "" || string(msg.ID) != t.interruptID {
+			return "", errors.New("unexpected App Server response during turn")
+		}
+		t.interruptID = ""
+		var result struct{}
+		if err := msg.decodeResult("turn/interrupt", &result); err != nil {
+			return "", t.note("Codex did not acknowledge cancellation. Waiting for the terminal event.")
+		}
+		return "", nil
+	}
+	var event turnEvent
+	if json.Unmarshal(msg.Params, &event) != nil || event.ThreadID != t.threadID {
+		if len(msg.ID) != 0 {
+			return "", t.server.unsupportedRequest(msg.ID)
+		}
+		return "", nil
+	}
+	if len(msg.ID) != 0 {
+		if event.TurnID != t.id {
+			return "", t.server.unsupportedRequest(msg.ID)
+		}
+		return "", t.enqueueApproval(msg, event.ItemID)
+	}
+	switch msg.Method {
+	case "serverRequest/resolved":
+		return "", t.resolveApproval(string(event.RequestID))
+	case "turn/completed":
+		if event.Turn.ID == t.id {
+			switch event.Turn.Status {
+			case "completed", "failed", "interrupted":
+				if t.interruptID != "" {
+					if t.server.lateInterrupts == nil {
+						t.server.lateInterrupts = make(map[string]bool)
+					}
+					t.server.lateInterrupts[t.interruptID] = true
+				}
+				return event.Turn.Status, t.breakLine()
+			}
+		}
+	}
+	if event.TurnID != t.id {
+		return "", nil
+	}
+	switch msg.Method {
+	case "item/started":
+		if event.Item.Type == "fileChange" {
+			t.fileChanges[event.Item.ID] = event.Item.Changes
+		}
+	case "item/agentMessage/delta":
+		if event.Delta != "" {
+			t.streamed[event.ItemID] = true
+			t.answerOpen = true
+			_, err := io.WriteString(t.out, terminalText(event.Delta))
+			return "", err
+		}
+	case "item/completed":
+		delete(t.fileChanges, event.Item.ID)
+		if event.Item.Type == "agentMessage" {
+			if t.streamed[event.Item.ID] {
+				delete(t.streamed, event.Item.ID)
+				return "", t.breakLine()
+			}
+			return "", t.note(terminalText(event.Item.Text))
+		}
+	}
+	return "", nil
+}
+
+func (t *liveTurn) breakLine() error {
+	if t.answerOpen {
+		t.answerOpen = false
+		_, err := fmt.Fprintln(t.out)
+		return err
+	}
+	return nil
+}
+
+func (t *liveTurn) note(message string) error {
+	if err := t.breakLine(); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(t.out, message)
+	return err
+}
+
+func terminalText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control)) {
+			return -1
+		}
+		return r
+	}, text)
+}

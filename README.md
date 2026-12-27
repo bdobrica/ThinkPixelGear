@@ -4,7 +4,7 @@
 
 Give your coding agent a task. ThinkPixelGear picks a model and reasoning level before each turn and shows which rules led to that choice. Inspect the full decision tree, watch decisions as you work or check whether the agent confirmed the requested model.
 
-ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots, inspect the catalog and preview local model and effort recommendations. Live turns and [inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
+ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots, run a Codex session with local model and effort selection, and inspect the last decision. The [checklist](TODO.md) tracks the live checkout trial, additional inspection tools and a one-week comparison against a pinned baseline.
 
 ## Set up the Codex slots
 
@@ -14,17 +14,15 @@ With Go 1.24 or newer and `codex` on your PATH, run this from a ThinkPixelGear c
 go run ./cmd/thinkgear codex
 ```
 
-`thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices, prints the bindings and opens a local preview.
+`thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices, prints the bindings and opens the prompt loop.
 
-Type a prompt to see its decision ID, recommended slot, model, effort and decisive rule. In a checkout with a README, try “Change the documented flag from 10 to 30.” Then try “Why does that flag sometimes get ignored?” Enter `/why` to see the last decision’s evaluated and skipped rules, weighted scores and cutoffs. Run `go run ./cmd/thinkgear tree` to see the built-in rules and configured ordinary bindings offline.
+Type a prompt to see its decision ID, selected slot, model, effort and decisive rule. Codex receives the original input and streams its answer. Enter `/why` to see the last decision’s rules, weighted scores, cutoffs and turn status. Run `go run ./cmd/thinkgear tree` to see the built-in rules and configured ordinary bindings offline.
 
-To try the follow-up rule, enter “The cause is known. The config loader overrides the flag.” followed by “Keep going.” Then enter “Investigate why the flag is ignored. The cause is still unknown.” and repeat “Keep going.” The bundled rubrics recommend low effort for the known fix and high effort for the open investigation.
+The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. In the default strict mode, ThinkPixelGear reads the settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Run `thinkgear codex --single-request` to send the model and effort with the original input in one request. That mode has no separate settings acknowledgment.
 
-The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. In the default strict mode, ThinkPixelGear reads the thread settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Enter `/why` for the requested and confirmed settings. The preview keeps every prompt local, so observed execution stays unknown.
+Codex applies its configured provider, sandbox and approval policy. When it asks for approval, review the displayed action and enter the numbered `/approve` or `/decline` command. The launcher offers one-time decisions and turn-scoped permission grants. It declines requests it cannot present for review. During a turn, press Ctrl+C to cancel. You can also enter `/cancel` at an approval prompt. The input prompt returns when Codex reports that the turn finished.
 
-Run `thinkgear codex --single-request` to preview how the requested model and effort would travel with the original input in one request. That mode has no separate pre-submit acknowledgment.
-
-The preview still holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.
+ThinkPixelGear holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.
 
 `/sensitive` holds the next prompt. `/privacy on` holds ordinary input until `/privacy off`. Start in that held state with `thinkgear codex --private`, which also skips catalog lookup. Private execution and the sensitive destination are planned.
 
@@ -46,7 +44,7 @@ Start with **complexity and reasoning only**. Local rules choose among low, medi
 
 ## Try a Codex session
 
-This trial is for the planned live session. Open a CLI repository with a README and a working Codex sign-in. Run `thinkgear tree` to inspect the defaults offline, then `thinkgear codex`. The launcher checks the installed model catalog. If a suggested model or effort is unavailable, choose an advertised replacement. You can reuse the same model for several slots.
+Open a CLI repository with a README and a working Codex sign-in. Run `thinkgear tree` to inspect the defaults offline, then `thinkgear codex`. The launcher checks the installed model catalog. If a suggested model or effort is unavailable, choose an advertised replacement. You can reuse the same model for several slots.
 
 Suppose the README includes a `--timeout 10` example. Substitute a real flag from your project and enter each prompt after the previous turn finishes.
 

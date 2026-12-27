@@ -136,18 +136,13 @@ func (s *promptSession) prepareTurn(prompt string, decision *routeDecision) (tur
 	}, nil
 }
 
-func (s *promptSession) previewDispatch(prompt string, decision *routeDecision) string {
-	params, err := s.prepareTurn(prompt, decision)
-	if err != nil {
-		return "Held locally. " + err.Error() + "."
-	}
+func (s *promptSession) dispatchSettings(decision routeDecision) string {
 	if s.singleRequest {
-		return fmt.Sprintf("Single-request preview · thread %s · %s · %s effort. Codex would receive the pair with the input, without a separate pre-submit acknowledgment.",
-			params.ThreadID, params.Model, params.Effort)
+		return fmt.Sprintf("Single-request mode · thread %s. No separate settings acknowledgment.", s.thread.ID)
 	}
 	status := "already matched"
 	if decision.settingsChanged {
 		status = "updated and verified"
 	}
-	return fmt.Sprintf("Codex settings %s · thread %s.", status, params.ThreadID)
+	return fmt.Sprintf("Codex settings %s · thread %s.", status, s.thread.ID)
 }

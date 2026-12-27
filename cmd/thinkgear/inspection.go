@@ -81,6 +81,9 @@ func (d routeDecision) explain() string {
 	}
 	if d.dispatch != "" {
 		fmt.Fprintf(&out, "\n  %s", d.dispatch)
+		if d.turn.Status != "" {
+			fmt.Fprintf(&out, "\n  %s", d.turn)
+		}
 		if d.configured.model == "" {
 			fmt.Fprint(&out, "\n  Configured · unknown")
 		} else {

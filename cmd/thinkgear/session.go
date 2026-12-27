@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strings"
 	"unicode"
 )
 
 const (
-	privateHold   = "Private execution is unavailable. Use /privacy off to return to the ordinary preview."
+	privateHold   = "Private execution is unavailable. Use /privacy off to return to the ordinary session."
 	sensitiveHold = "The sensitive route is unavailable."
 )
 
@@ -26,6 +28,7 @@ type promptSession struct {
 	task                      taskState
 	lastDecision              routeDecision
 	nextDecisionID            int
+	nextApprovalNumber        int
 	cwd                       string
 	singleRequest             bool
 	server                    *appServer
@@ -47,8 +50,9 @@ func (s *promptSession) holdReason() string {
 	}
 }
 
-func (s *promptSession) run(input *bufio.Scanner, out io.Writer) error {
-	if _, err := fmt.Fprintln(out, "Local prompt preview. Enter /help for controls."); err != nil {
+func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
+	input := promptInput{scanner: scanner}
+	if _, err := fmt.Fprintln(out, "Codex session. Enter /help for controls."); err != nil {
 		return err
 	}
 	if reason := s.holdReason(); reason != "" {
@@ -60,13 +64,14 @@ func (s *promptSession) run(input *bufio.Scanner, out io.Writer) error {
 		if _, err := fmt.Fprint(out, "thinkgear> "); err != nil {
 			return err
 		}
-		if !input.Scan() {
-			if input.Err() != nil {
+		read := input.read()
+		if !read.ok {
+			if scanner.Err() != nil {
 				return errors.New("could not read prompt input")
 			}
 			return nil
 		}
-		prompt := input.Text()
+		prompt := read.text
 		line := strings.TrimSpace(prompt)
 		if line == "" {
 			continue
@@ -76,11 +81,10 @@ func (s *promptSession) run(input *bufio.Scanner, out io.Writer) error {
 			return nil
 		}
 		if message == "" {
-			var err error
-			message, err = s.previewPrompt(prompt)
-			if err != nil {
+			if err := s.submitPrompt(prompt, &input, out); err != nil {
 				return err
 			}
+			continue
 		}
 		if _, err := fmt.Fprintln(out, message); err != nil {
 			return err
@@ -97,22 +101,24 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/sensitive, /privacy on|off, /auto", false
+		return "/status, /why, /help, /exit\n/sensitive, /privacy on|off, /auto\nDuring a turn, press Ctrl+C to cancel. Approval prompts also accept /cancel.", false
+	case "/approve", "/decline", "/cancel":
+		return "No approval or turn is active.", false
 	case "/status":
 		if reason := s.holdReason(); reason != "" {
 			return "Held locally. " + reason, false
 		}
 		if s.thread.ID != "" {
-			return "Ordinary preview. Codex thread " + s.thread.ID + " is idle.", false
+			return "Ordinary session. Codex thread " + s.thread.ID + " is idle.", false
 		}
-		return "Ordinary preview. No Codex thread or turn is active.", false
+		return "Ordinary session. No Codex thread or turn is active.", false
 	case "/why":
 		if s.lastDecision.id != 0 {
 			return s.lastDecision.explain(), false
 		}
 		return "No routing decision yet.", false
 	case "/resume":
-		return "Resume is unavailable in the preview.", false
+		return "Resume is unavailable.", false
 	case "/privacy":
 		switch strings.ToLower(args) {
 		case "on":
@@ -148,7 +154,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 				return "Held locally. " + sensitiveHold, false
 			}
 		}
-		return "Ordinary model pins are unavailable in the preview.", false
+		return "Ordinary model pins are unavailable.", false
 	case "/auto":
 		s.sensitiveOnce, s.sensitivePinned = false, false
 		if reason := s.holdReason(); reason != "" {
@@ -162,7 +168,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	return "", false
 }
 
-func (s *promptSession) previewPrompt(input string) (string, error) {
+func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {
 	reason := s.holdReason()
 	s.sensitiveOnce = false
 	if reason == "" {
@@ -172,17 +178,46 @@ func (s *promptSession) previewPrompt(input string) (string, error) {
 		reason = s.disclosure.checkPrompt(input)
 	}
 	if reason != "" {
-		return "Held locally. " + reason, nil
+		_, err := fmt.Fprintln(out, "Held locally. "+reason)
+		return err
 	}
 	if err := s.setupOrdinary(); err != nil {
-		return "", err
+		return err
 	}
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+
 	s.lastDecision, s.task = s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
 	s.nextDecisionID++
-	s.lastDecision.id = s.nextDecisionID
-	s.lastDecision.dispatch = s.previewDispatch(input, &s.lastDecision)
-	return fmt.Sprintf("Prompt passed local checks. Recommendation · %s · t%d", s.lastDecision.String(), s.lastDecision.id) +
-		"\n" + s.lastDecision.dispatch + "\nCodex submission is unavailable in the preview.", nil
+	decision := &s.lastDecision
+	decision.id = s.nextDecisionID
+	if _, err := fmt.Fprintf(out, "Prompt passed local checks. Recommendation · %s · t%d\n", decision.String(), decision.id); err != nil {
+		return err
+	}
+	params, err := s.prepareTurn(input, decision)
+	if err != nil {
+		decision.dispatch = "Held locally. " + err.Error() + "."
+		_, err := fmt.Fprintln(out, decision.dispatch)
+		return err
+	}
+	decision.dispatch = s.dispatchSettings(*decision)
+	if _, err := fmt.Fprintln(out, decision.dispatch); err != nil {
+		return err
+	}
+	select {
+	case <-interrupt:
+		decision.dispatch = "Canceled before submission."
+		_, err := fmt.Fprintln(out, decision.dispatch)
+		return err
+	default:
+	}
+	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, decision.turn)
+	return err
 }
 
 func (s *promptSession) requestPrivacy() string {

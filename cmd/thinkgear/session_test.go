@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func TestCodexPreviewAfterRemap(t *testing.T) {
+func TestCodexStrictHoldsAfterRemap(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell fixture")
 	}
@@ -76,8 +76,8 @@ done
 		t.Fatal(err)
 	}
 	for message, count := range map[string]int{
-		"Ordinary preview. No Codex thread or turn is active.":                             1,
-		"Ordinary preview. Codex thread fixture-thread is idle.":                           1,
+		"Ordinary session. No Codex thread or turn is active.":                             1,
+		"Ordinary session. Codex thread fixture-thread is idle.":                           1,
 		"No routing decision yet.":                                                         3,
 		"Held locally. The prompt appears to contain a credential.":                        2,
 		"Held locally. The prompt names a protected path.":                                 2,
@@ -154,7 +154,7 @@ func TestTreeRunsOffline(t *testing.T) {
 	}
 }
 
-func TestCodexPreviewSkipsCatalogForHeldCheckoutOrMode(t *testing.T) {
+func TestCodexSessionSkipsCatalogForHeldCheckoutOrMode(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("PATH", filepath.Join(base, "no-executables"))
 	config := filepath.Join(base, "thinkgear.toml")

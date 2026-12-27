@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestCodexSessionSubmitsOncePerTurn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell fixture")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("README.md", []byte("Example: --timeout 10\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	catalog, err := json.Marshal([]catalogModel{
+		testCatalogModel("gpt-6-luna", "medium", "low", "medium", "high"),
+		testCatalogModel("gpt-6.2-sol", "medium", "low", "medium", "high"),
+		testCatalogModel("gpt-6.2-astra", "medium", "low", "medium", "high"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	script := `#!/bin/sh
+turn=0
+model=gpt-6.2-sol
+effort=medium
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> rpc.log
+    id=${line#*\"id\":}
+    id=${id%%,*}
+    case "$line" in
+      *'"method":"initialize"'*) printf '{"id":%s,"result":{}}\n' "$id";;
+      *'"method":"model/list"'*) printf '{"id":%s,"result":{"data":%s}}\n' "$id" '` + string(catalog) + `';;
+      *'"method":"thread/start"'*) printf '{"id":%s,"result":{"thread":{"id":"fixture-thread","modelProvider":"openai","status":{"type":"idle"}}}}\n' "$id";;
+      *'"method":"thread/read"'*)
+        printf '{"id":%s,"result":{"thread":{"id":"fixture-thread","modelProvider":"openai","status":{"type":"idle"},"model":"%s","reasoningEffort":"%s"}}}\n' "$id" "$model" "$effort";;
+      *'"method":"thread/settings/update"'*)
+        model=${line#*\"model\":\"}
+        model=${model%%\"*}
+        effort=${line#*\"effort\":\"}
+        effort=${effort%%\"*}
+        printf '{"id":%s,"result":{}}\n' "$id";;
+      *'"method":"turn/start"'*)
+        turn=$((turn+1))
+        case "$turn" in
+          1)
+            printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"message-1","delta":"Streamed "}}'
+            printf '{"id":%s,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}\n' "$id"
+            printf '%s\n' '{"method":"turn/completed","params":{"threadId":"foreign-thread","turn":{"id":"turn-1","status":"completed"}}}'
+            printf '%s\n' '{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"id":"stale-turn","status":"completed"}}}'
+            printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"stale-turn","itemId":"old","delta":"FOREIGN OUTPUT"}}'
+            printf '%s\n' '{"id":"cmd","method":"item/commandExecution/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"cmd","cwd":"/sample/repo","command":"printf one","availableDecisions":["accept","decline","cancel"]}}'
+            ;;
+          2)
+            printf '{"id":%s,"result":{"turn":{"id":"turn-2","status":"inProgress"}}}\n' "$id"
+            printf '%s\n' '{"id":44,"method":"item/commandExecution/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-2","itemId":"cancel-cmd","cwd":"/sample/repo","command":"printf cancel"}}'
+            ;;
+          *) exit 8;;
+        esac
+        ;;
+      *'"id":"cmd"'*)
+        printf '%s\n' '{"method":"serverRequest/resolved","params":{"threadId":"fixture-thread","requestId":"cmd"}}'
+        printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"cmd","type":"commandExecution"}}}'
+        printf '%s\n' '{"method":"item/started","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"patch","type":"fileChange","changes":[{"path":"README.md","kind":{"type":"update"},"diff":"-10\n+30"}]}}}'
+        printf '%s\n' '{"id":43,"method":"item/fileChange/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"patch"}}'
+        ;;
+      *'"id":43,'*)
+        printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"patch","type":"fileChange"}}}'
+        printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"message-1","delta":"answer."}}'
+        printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"message-1","type":"agentMessage","text":"Streamed answer."}}}'
+        printf '%s\n' '{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"id":"turn-1","status":"completed"}}}'
+        ;;
+      *'"method":"turn/interrupt"'*)
+        printf '%s\n' '{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"id":"turn-2","status":"interrupted"}}}'
+        printf '{"id":%s,"result":{}}\n' "$id"
+        ;;
+      *'"method":"initialized"'*) ;;
+      *) exit 9;;
+    esac
+done
+`
+	if err := os.WriteFile("codex", []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"codex", "codex --single-request"} {
+		t.Run(command, func(t *testing.T) {
+			if err := os.WriteFile("rpc.log", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			const first = "  Change the documented flag from 10 to 30.  "
+			const second = "Investigate why that flag is ignored. The cause is still unknown."
+			input := strings.NewReader(first + "\n/approve 1\n/approve 1\n/decline 2\n/why\n" + second + "\n/cancel\n/status\n/why\n/exit\n")
+			var out, diagnostics bytes.Buffer
+			if err := runCommand(command, filepath.Join(dir, "thinkgear.toml"), input, &out, &diagnostics); err != nil {
+				t.Fatal(err)
+			}
+			for _, text := range []string{
+				"Streamed ", "answer.", "Run \"printf one\"", "update \"README.md\"",
+				"Codex turn turn-1 · completed.\nthinkgear> Decision t1",
+				"Codex turn turn-2 · interrupted.\nthinkgear> Ordinary session. Codex thread fixture-thread is idle.",
+				"Decision t2", "Cancellation requested",
+			} {
+				if !strings.Contains(out.String(), text) {
+					t.Errorf("missing %q in %s", text, &out)
+				}
+			}
+			if strings.Contains(out.String(), "Streamed answer.") || strings.Contains(out.String(), "FOREIGN OUTPUT") ||
+				strings.Count(out.String(), "Recommendation ·") != 2 || diagnostics.Len() != 0 {
+				t.Fatalf("unexpected output: %s (%s)", &out, &diagnostics)
+			}
+
+			raw, err := os.ReadFile("rpc.log")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var submitted []turnStartParams
+			var methods, approvals []string
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			for {
+				var msg rpcMessage
+				if err := decoder.Decode(&msg); err == io.EOF {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				methods = append(methods, msg.Method)
+				switch msg.Method {
+				case "turn/start":
+					var params turnStartParams
+					if err := json.Unmarshal(msg.Params, &params); err != nil {
+						t.Fatal(err)
+					}
+					submitted = append(submitted, params)
+				case "":
+					approvals = append(approvals, string(msg.ID)+"="+string(msg.Result))
+				case "turn/interrupt":
+					if string(msg.Params) != `{"threadId":"fixture-thread","turnId":"turn-2"}` {
+						t.Fatalf("invalid interrupt parameters: %s", msg.Params)
+					}
+				}
+			}
+			want := []turnStartParams{
+				{ThreadID: "fixture-thread", Model: "gpt-6-luna", Effort: "low", Input: [1]textInput{{Type: "text", Text: first}}},
+				{ThreadID: "fixture-thread", Model: "gpt-6.2-astra", Effort: "high", Input: [1]textInput{{Type: "text", Text: second}}},
+			}
+			if !slices.Equal(submitted, want) || !slices.Equal(approvals, []string{`"cmd"={"decision":"accept"}`, `43={"decision":"decline"}`}) {
+				t.Fatalf("submitted %+v with approvals %v", submitted, approvals)
+			}
+			prefix := []string{"initialize", "initialized", "model/list", "thread/start"}
+			checks := []string{"thread/read", "thread/settings/update", "thread/read"}
+			if command == "codex" {
+				prefix = append(prefix, checks...)
+			}
+			prefix = append(prefix, "turn/start", "", "")
+			if command == "codex" {
+				prefix = append(prefix, checks...)
+			}
+			if !slices.Equal(methods, append(prefix, "turn/start", "turn/interrupt")) {
+				t.Fatalf("unexpected RPC sequence: %v", methods)
+			}
+		})
+	}
+}
+
+func TestTurnDisconnectDoesNotReplay(t *testing.T) {
+	var sent bytes.Buffer
+	frames := strings.NewReader(`{"id":1,"result":{"turn":{"id":"fixture-turn","status":"inProgress"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"fixture-turn","itemId":"message-1","delta":"Partial"}}
+`)
+	server := newAppServer(frames, &sent)
+	lines := promptInput{scanner: bufio.NewScanner(strings.NewReader("queued next prompt\n"))}
+	var out bytes.Buffer
+	params := turnStartParams{ThreadID: "fixture-thread", Input: [1]textInput{{Type: "text", Text: "original prompt"}}}
+	number := 0
+	_, err := server.runTurn(params, &lines, &out, nil, &number)
+	close(server.stopReading)
+	if err == nil || !strings.Contains(err.Error(), "Codex turn outcome unknown") || out.String() != "Partial\n" {
+		t.Fatalf("unexpected disconnect: %q, %v", &out, err)
+	}
+	if strings.Count(sent.String(), `"method":"turn/start"`) != 1 || lines.read().text != "queued next prompt" {
+		t.Fatalf("unexpected admission after disconnect: %s", &sent)
+	}
+}

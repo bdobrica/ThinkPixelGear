@@ -107,13 +107,13 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 **Milestone 4.** A compatible OpenCode V2 session automatically routes each eligible turn within one Z.ai provider. See [agent integrations](PLAN.md#agent-integrations).
 
-- [ ] **GEAR-025** Embed a thin TypeScript plugin and implement reversible install and removal. Detect the actual hook surface, provider ID, models and variants. In `thinkgear doctor`, explain whether live or shadow mode is available. Verify user config survives uninstall.
+- [x] **GEAR-025** Embed a TypeScript plugin with reversible install and removal. In `thinkgear doctor`, report live and shadow compatibility from the host's registered and observed hooks, provider IDs, model catalog and variants. Verified both callbacks with OpenCode 2.6.7 and a loopback model, and confirmed that uninstall preserves user config and neighboring plugins.
 - [ ] **GEAR-026** Pass a bounded admission event to the Go process over JSON stdio. Deduplicate session and message IDs. Confirm one decision for a prompt-driven command and none for a local control.
 - [ ] **GEAR-027** Apply the pending choice only to matched primary resolutions. Preserve provider identity and supported variants. Inspect messages on two authorized Z.ai turns, one matching GLM-5.4 and one ordinary follow-up. Confirm tool continuations reuse the active choice.
 - [ ] **GEAR-028** Separate queued, cancelled and active messages. Test a rapid prompt during a tool call. Use observation on ambiguous correlation. Ensure the resolver never changes provider and that the host enforces the project’s data policy.
 - [ ] **GEAR-039** Check [OpenCode privacy support](PLAN.md#agent-integrations) separately. Offer it only through a controlled local host with fresh sessions and enforced isolation. Run the marker trial if supported. Otherwise verify `doctor` reports the limitation before private input and the plugin never claims to secure a cloud session.
 
-**Try it.** Run `thinkgear install opencode`, check the selected Z.ai provider in `thinkgear doctor`, then use OpenCode normally. Compare a small edit and an investigation. Inspect the served messages even if the session picker stays unchanged.
+**Try it.** Run `thinkgear install opencode`, open or reload OpenCode V2, then check `thinkgear doctor opencode`. After the routing items land, compare a small edit and an investigation. Inspect the served messages even if the session picker stays unchanged.
 
 ## Measure whether routing helps
 

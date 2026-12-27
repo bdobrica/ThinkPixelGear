@@ -32,11 +32,12 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear [--config FILE] explain --last|DECISION_ID
        thinkgear watch
        thinkgear history clear
-       thinkgear install codex | uninstall codex
+       thinkgear install|uninstall codex|opencode
        thinkgear [--config FILE] decisions use openai|local
        thinkgear [--config FILE] auth status
        thinkgear auth set openai | auth remove openai
        thinkgear [--config FILE] doctor
+       thinkgear doctor opencode
        thinkgear [--config FILE] config init|path|validate
 
 codex           Check ordinary slots and open a Codex session.
@@ -51,9 +52,12 @@ watch           Follow newly saved decisions for the current checkout.
 history clear   Delete saved decisions for the current checkout.
 install codex   Register the recommendation-only Codex hook for review.
 uninstall codex Remove ThinkPixelGear's Codex hook registration.
+install opencode   Install the bundled OpenCode V2 plugin.
+uninstall opencode Remove the bundled OpenCode V2 plugin.
 decisions use   Choose OpenAI Decisions or local scoring.
 auth            Manage the OpenAI Decisions credential.
-doctor          Verify the offline private profile without opening a session.
+doctor          Report OpenCode compatibility and verify the offline private profile.
+doctor opencode Report the observed OpenCode hook and model catalog.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
 config validate Check the user policy offline.
@@ -93,6 +97,9 @@ config validate Check the user policy offline.
 		command = "install codex"
 	case explicitPath == "" && slices.Equal(args, []string{"uninstall", "codex"}):
 		command = "uninstall codex"
+	case explicitPath == "" && len(args) == 2 && args[1] == "opencode" &&
+		(args[0] == "install" || args[0] == "uninstall" || args[0] == "doctor"):
+		command = strings.Join(args, " ")
 	case slices.Equal(args, []string{"auth", "status"}):
 		command = "auth status"
 	case explicitPath == "" && len(args) == 3 && args[0] == "auth" && args[2] == "openai" &&
@@ -143,6 +150,14 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	}
 	if command == "install codex" || command == "uninstall codex" {
 		return configureCodexHook(out, command == "install codex")
+	}
+	if command == "install opencode" || command == "uninstall opencode" {
+		return configureOpenCodePlugin(out, command == "install opencode")
+	}
+	if command == "doctor" || command == "doctor opencode" {
+		if err := printOpenCodeDoctor(out); err != nil || command == "doctor opencode" {
+			return err
+		}
 	}
 	if command == "codex --catalog" {
 		models, err := loadCodexCatalog()

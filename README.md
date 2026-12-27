@@ -114,6 +114,14 @@ Run `thinkgear watch` in a second terminal in the same checkout, then submit a s
 
 Run `thinkgear uninstall codex` to remove the registration. Use `thinkgear codex` when you want active model selection or the offline privacy controls.
 
+## Check OpenCode compatibility
+
+Run `thinkgear install opencode`, then open or reload OpenCode V2. The command installs the bundled TypeScript plugin under `$XDG_CONFIG_HOME/opencode/plugins/thinkpixelgear` or `~/.config/opencode/plugins/thinkpixelgear`.
+
+Run `thinkgear doctor opencode` to read the most recent report from that OpenCode profile. It shows the default and last observed primary provider, the separate Z.AI and Z.AI Coding Plan catalogs, and each model's advertised variants. It distinguishes hook registration from actual invocation. Run it again after your next normal OpenCode turn to check which hooks fired. [OpenCode variants](https://opencode.ai/docs/models/#variants)
+
+This adapter currently reports compatibility. It requires no classifier credentials and writes only hook and catalog metadata. Live routing, shadow recommendations, and OpenCode privacy are unavailable in this build. Run `thinkgear uninstall opencode` and reload OpenCode to remove the plugin. Your OpenCode configuration and other plugins stay intact. [OpenCode plugin discovery and reload](https://opencode.ai/docs/plugins/)
+
 ## Add Jev
 
 Jev can score eligible rules with complexity and reasoning alone. For direct TypeSafe access, obtain a key from the [TypeSafe console](https://console.typesafe.ai) and provide `TYPESAFE_API_KEY` in the launcher's environment.
@@ -201,7 +209,7 @@ To share history, set `cross_provider_history = "fork"` before starting the sess
 ## Choose how much to automate
 
 - **Codex launcher** controls new turns through Codex App Server. The [stock Codex hook](#observe-stock-codex) records local recommendations.
-- **OpenCode with Z.ai** uses a planned plugin for compatible V2 installations. The experimental resolver can select GLM-5.4 when the active provider offers it. Effort control depends on the selected model’s variants.
+- **OpenCode with Z.ai** can check the V2 hooks and catalog with the bundled plugin. A future adapter step will use the experimental resolver to select models and advertised variants within the active provider.
 - **Local rules** work without a classifier account. Opting into Jev or OpenAI Decisions sends only the fields you enable to a separate service. Codex or OpenCode still sends the coding request through its configured provider.
 
 **Data-sharing rules apply even with both optional metrics off.** A credential or private path can restrict disclosure. It never selects GLM-5.4 on its own. Shadow mode only observes the host. Use the launcher for privacy controls.

@@ -220,5 +220,8 @@ func (d routeDecision) explain() string {
 	} else if d.recordID != "" {
 		fmt.Fprintf(&out, "\n  Saved as %s", d.recordID)
 	}
+	if d.outcome != "" {
+		fmt.Fprintf(&out, "\n  User outcome · %s", d.outcome)
+	}
 	return out.String()
 }

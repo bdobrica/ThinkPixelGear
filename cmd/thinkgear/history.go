@@ -107,9 +107,9 @@ func readDecisionHistory(path string) ([][]byte, error) {
 }
 
 func saveDecisionHistory(path string, record decisionRecord, limit int) error {
-	line, err := json.Marshal(record)
-	if err != nil || len(line)+1 >= maxHistoryRecord {
-		return errHistoryFormat
+	line, err := encodeDecisionRecord(record)
+	if err != nil {
+		return err
 	}
 	if err := checkHistoryDirectory(filepath.Dir(path), true); err != nil {
 		return err
@@ -123,7 +123,10 @@ func saveDecisionHistory(path string, record decisionRecord, limit int) error {
 	if err != nil {
 		return err
 	}
-	lines = append(lines[max(0, len(lines)-limit+1):], line)
+	return writeDecisionHistory(path, append(lines[max(0, len(lines)-limit+1):], line))
+}
+
+func writeDecisionHistory(path string, lines [][]byte) error {
 	return publishStateFile(path, func(f *os.File) error {
 		for _, line := range lines {
 			if _, err := f.Write(append(line, '\n')); err != nil {
@@ -132,6 +135,48 @@ func saveDecisionHistory(path string, record decisionRecord, limit int) error {
 		}
 		return nil
 	})
+}
+
+var errNoDecisionRecord = errors.New("no matching saved decision for this checkout")
+
+func tagDecisionHistory(path, id string, outcome taskOutcome) error {
+	if err := checkHistoryDirectory(filepath.Dir(path), false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errNoDecisionRecord
+		}
+		return err
+	}
+	lock, err := lockHistory(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	lines, err := readDecisionHistory(path)
+	if err != nil {
+		return err
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		record, err := decodeDecisionRecord(lines[i])
+		if err != nil {
+			return err
+		}
+		if record.id() != id {
+			continue
+		}
+		if record.Dispatch != "finished" {
+			return errNoDecisionRecord
+		}
+		if record.Outcome == outcome {
+			return nil
+		}
+		record.Outcome = outcome
+		lines[i], err = encodeDecisionRecord(record)
+		if err != nil {
+			return err
+		}
+		return writeDecisionHistory(path, lines)
+	}
+	return errNoDecisionRecord
 }
 
 // The caller holds the state file's writer lock.
@@ -203,10 +248,9 @@ func readDecisionRecord(path, lookup string) (decisionRecord, error) {
 	}
 	var found decisionRecord
 	for i := len(lines) - 1; i >= 0; i-- {
-		var record decisionRecord
-		if err := json.Unmarshal(lines[i], &record); err != nil || record.Version != decisionRecordVersion ||
-			record.Number < 1 || !historyLookupID.MatchString(record.id()) {
-			return decisionRecord{}, errHistoryFormat
+		record, err := decodeDecisionRecord(lines[i])
+		if err != nil {
+			return decisionRecord{}, err
 		}
 		if lookup == "--last" || lookup == record.id() {
 			return record, nil
@@ -221,7 +265,7 @@ func readDecisionRecord(path, lookup string) (decisionRecord, error) {
 	if found.Number != 0 {
 		return found, nil
 	}
-	return decisionRecord{}, errors.New("no matching saved decision for this checkout")
+	return decisionRecord{}, errNoDecisionRecord
 }
 
 func printRecordedDecision(out io.Writer, explicitPath, lookup string) error {

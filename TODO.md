@@ -43,7 +43,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 **Milestone 1C.** After the first session can record decisions, a developer can compare routing with a pinned baseline on a week of real work before funding any optional feature. See [evidence and evaluation](PLAN.md#evidence-and-evaluation).
 
-- [ ] **GEAR-051** Add `/ok` and `/stuck` as local controls that tag the last recorded decision. Confirm neither control submits a prompt. GEAR-011 supplied `/model <slot> [effort]`, selection source and usage in the in-session `/why` view.
+- [x] **GEAR-051** Added `/ok` and `/stuck` to tag the latest recorded result. Protocol tests verified replacement of tags, visibility in `/why` and offline explanations, and zero extra App Server requests.
 - [ ] **GEAR-052** Add a minimal `thinkgear stats` that groups recorded ordinary turns by selection source and outcome: count, corrections, elapsed time and tokens per accepted task. Read the JSONL only; no classifier, network or model call. Keep private turns out and track unknown outcomes separately.
 - [ ] **GEAR-053** Run one week of real work alternating routed sessions with one pinned to `medium`. Compare the groups. Check low-slot follow-ups in long threads for corrections. Record in PLAN whether to continue to Jev, privacy, the fourth slot and OpenCode, whether to widen the [effort ladder](PLAN.md#model-settings), and which weight to tune first.
 

@@ -68,6 +68,7 @@ type routeDecision struct {
 	recordedDispatch    string
 	recordID            string
 	historyGap          bool
+	outcome             taskOutcome
 }
 
 type topicPolicy struct {

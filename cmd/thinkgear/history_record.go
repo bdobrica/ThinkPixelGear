@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -36,6 +37,7 @@ type decisionRecord struct {
 	Dispatch      string            `json:"dispatch"`
 	TurnID        string            `json:"turn_id,omitempty"`
 	TurnStatus    string            `json:"turn_status,omitempty"`
+	Outcome       taskOutcome       `json:"outcome,omitempty"`
 	Reroute       *modelReroute     `json:"observed_reroute,omitempty"`
 	Usage         *turnUsage        `json:"usage,omitempty"`
 	EffortIndex   int               `json:"effort_index"`
@@ -44,6 +46,31 @@ type decisionRecord struct {
 	JevCalls      int               `json:"jev_calls,omitempty"`
 	JevElapsed    time.Duration     `json:"jev_elapsed_ns,omitempty"`
 	Elapsed       time.Duration     `json:"elapsed_ns"`
+}
+
+type taskOutcome string
+
+const (
+	outcomeAccepted taskOutcome = "accepted"
+	outcomeStuck    taskOutcome = "stuck"
+)
+
+func encodeDecisionRecord(record decisionRecord) ([]byte, error) {
+	line, err := json.Marshal(record)
+	if err != nil || len(line)+1 >= maxHistoryRecord {
+		return nil, errHistoryFormat
+	}
+	return line, nil
+}
+
+func decodeDecisionRecord(line []byte) (decisionRecord, error) {
+	var record decisionRecord
+	if err := json.Unmarshal(line, &record); err != nil || record.Version != decisionRecordVersion ||
+		record.Number < 1 || !historyLookupID.MatchString(record.id()) ||
+		record.Outcome != "" && record.Outcome != outcomeAccepted && record.Outcome != outcomeStuck {
+		return decisionRecord{}, errHistoryFormat
+	}
+	return record, nil
 }
 
 type decisionSettings struct {
@@ -181,7 +208,8 @@ func (r decisionRecord) decision() routeDecision {
 		cuts: r.Policy.Cuts, totals: r.Totals, weight: r.Weight, scores: r.Scores, ordinarySlot: r.OrdinarySlot,
 		selectionSource: r.Source, topicThreshold: r.Policy.TopicThreshold, effortIndex: r.EffortIndex,
 		effortCount: r.EffortCount, effortPinned: r.EffortPinned, classifierCalls: r.JevCalls, classifierTime: r.JevElapsed,
-		turn: hostTurn{ID: valueOrUnknown(r.TurnID), Status: r.TurnStatus, usage: r.Usage},
+		turn:    hostTurn{ID: valueOrUnknown(r.TurnID), Status: r.TurnStatus, usage: r.Usage},
+		outcome: r.Outcome,
 	}
 	d.fallback = r.Fallback
 	if r.Configured != nil {

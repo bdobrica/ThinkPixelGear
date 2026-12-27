@@ -98,6 +98,8 @@ With the bundled policy, the empty project selects high and the specified projec
 
 The owner-only journal keeps the most recent 100 ordinary decisions per checkout by default. It lives in `$XDG_STATE_HOME/thinkgear/history` or `~/.local/state/thinkgear/history` on Linux, macOS and the BSDs. It omits prompts, file contents, keys, private turns and attempts with a pending private handoff. Set `history_turns` under `[inspection]` to change retention on the next save. A value of `0` stops new saves and leaves `/why` available. Use `thinkgear history clear` to remove previously saved decisions.
 
+Enter `/ok` to mark your latest recorded result accepted or `/stuck` to mark it unresolved. Both controls are local and replace the tag on that result if you change your mind. See the user outcome separately from Codex’s turn status in `/why` and `thinkgear explain`.
+
 ## Add Jev
 
 Jev can score eligible rules with complexity and reasoning alone. For direct TypeSafe access, obtain a key from the [TypeSafe console](https://console.typesafe.ai) and provide `TYPESAFE_API_KEY` in the launcher's environment.

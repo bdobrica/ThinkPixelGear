@@ -151,7 +151,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/resume <saved-session-id>, /task reset\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
+		return "/status, /why, /help, /exit\n/resume <saved-session-id>, /task reset, /ok, /stuck\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":
@@ -183,6 +183,15 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 			return s.lastDecision.explain(), false
 		}
 		return "No routing decision yet.", false
+	case "/ok", "/stuck":
+		if args != "" {
+			return "Use /ok or /stuck without arguments.", false
+		}
+		outcome := outcomeAccepted
+		if strings.EqualFold(command, "/stuck") {
+			outcome = outcomeStuck
+		}
+		return s.tagOutcome(outcome), false
 	case "/resume":
 		if err := s.resumeOrdinary(args); err != nil {
 			return "Resume held locally. " + err.Error() + ".", false
@@ -253,6 +262,26 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		return "Unknown local command. Enter /help for controls.", false
 	}
 	return "", false
+}
+
+func (s *promptSession) tagOutcome(outcome taskOutcome) string {
+	s.checkPrivacyLock()
+	if reason := s.holdReason(); reason != "" {
+		return "Held locally. " + reason
+	}
+	d := &s.lastDecision
+	if d.recordID == "" || d.historyGap || d.recordedDispatch != "finished" || s.pendingSummary != "" {
+		return "No recorded ordinary result to tag in this session."
+	}
+	path, err := decisionHistoryPath(s.disclosure)
+	if err == nil {
+		err = tagDecisionHistory(path, d.recordID, outcome)
+	}
+	if err != nil {
+		return "Could not tag the decision. " + err.Error() + "."
+	}
+	d.outcome = outcome
+	return fmt.Sprintf("Tagged %s as %s.", d.recordID, outcome)
 }
 
 func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {

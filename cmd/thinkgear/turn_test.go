@@ -146,8 +146,8 @@ done
 			}
 			const first = "  Change the documented flag from 10 to 30.  "
 			const second = "Investigate why that flag is ignored. The cause is still unknown."
-			firstTurn := strings.NewReader(first + "\n/approve 1\n/approve 1\n/decline 2\n/why\n")
-			secondTurn := second + "\n/cancel\n/status\n/why\n/exit\n"
+			firstTurn := strings.NewReader(first + "\n/approve 1\n/approve 1\n/decline 2\n/stuck\n/ok\n/ok\n/why\n")
+			secondTurn := second + "\n/cancel\n/status\n/why\n/stuck\n/why\n/exit\n"
 			input := io.MultiReader(firstTurn, strings.NewReader(secondTurn))
 			model, effort := "gpt-6.2-astra", "high"
 			followupExplanation := "followup · investigation · weight 2"
@@ -250,6 +250,9 @@ done
 				if _, err := os.Stat(historyDir); !os.IsNotExist(err) || strings.Contains(out.String(), "Saved as") {
 					t.Fatal("disabled history was accessed")
 				}
+				if strings.Count(out.String(), "No recorded ordinary result to tag") != 4 {
+					t.Fatal("tag controls accepted an unsaved decision")
+				}
 			case "unavailable":
 				if !strings.Contains(out.String(), "Decision history could not be saved.") {
 					t.Fatal("missing history warning")
@@ -274,11 +277,13 @@ done
 				var saved bytes.Buffer
 				if code := run([]string{"--config", path, "explain", "--last"}, &saved, &diagnostics); code != 0 ||
 					!strings.Contains(saved.String(), followupExplanation) ||
-					!strings.Contains(saved.String(), "interrupted.") || !strings.Contains(saved.String(), "23 input (0 cached) · 7 output") {
+					!strings.Contains(saved.String(), "interrupted.") || !strings.Contains(saved.String(), "23 input (0 cached) · 7 output") ||
+					!strings.Contains(saved.String(), "User outcome · stuck") {
 					t.Fatalf("latest explanation failed (%d): %s %s", code, &saved, &diagnostics)
 				}
 				firstRecord, err := readDecisionRecord(journal, "t1")
-				if err != nil || !strings.Contains(out.String(), "Saved as "+firstRecord.id()) {
+				if err != nil || firstRecord.Outcome != outcomeAccepted || !strings.Contains(out.String(), "Saved as "+firstRecord.id()) ||
+					!strings.Contains(out.String(), "User outcome · accepted") {
 					t.Fatalf("missing first decision ID: %v", err)
 				}
 				saved.Reset()

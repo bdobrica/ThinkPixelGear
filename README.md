@@ -167,7 +167,7 @@ id = "glm-5.4"
 variants = ["low", "high", "max"]
 ```
 
-Set `opencode.medium` and `opencode.high` the same way for those slots. List variants in increasing effort order or omit the list for native variant selection. The sensitive binding uses the [topic metric and matching rule variants](PLAN.md#sensitive-work). Unbound slots, unsupported choices and ambiguous turns keep the host selection. Run `thinkgear config validate` after editing.
+Set `opencode.medium` and `opencode.high` the same way for those slots. List variants in increasing effort order. With no list, OpenCode keeps the selected variant for the same model and uses the target model's default when the model changes. The sensitive binding uses the [topic metric and matching rule variants](PLAN.md#sensitive-work). Unbound slots, unsupported choices and ambiguous turns keep the host selection. Run `thinkgear config validate` after editing.
 
 Queued prompts can get their own selection after the current reply finishes. Cancelling an inbox item preserves the active choice and other queued choices. A prompt steered into unfinished tool work leaves the resulting request on OpenCode's selected model and variant. The draft's local recommendation remains available.
 

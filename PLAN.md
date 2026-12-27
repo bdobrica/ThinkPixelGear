@@ -406,7 +406,7 @@ The launcher uses `tokenUsage.last.cachedInputTokens` from the last successful t
 
 `thinkgear install opencode` uses global plugin discovery and binds the plugin to the absolute path of the installed binary. `thinkgear doctor` and `thinkgear doctor opencode` read the latest local capability report from that profile. A successful registration means the plugin can attach a callback. Compatibility requires evidence that the host invokes the prompt and primary model resolution hooks, plus a matching Z.ai catalog for live routing. The default adapter mode records local recommendations. A trusted user policy can [opt in to live routing for one checkout](README.md#route-within-one-zai-provider).
 
-1. The [prompt hook](https://opencode.ai/docs/build/plugins/server/#prompt-admission) sees a draft before attachment resolution. It passes text and correlation IDs to a short-lived Go process over JSON stdio. The request is limited to 512 KiB with up to 64 KiB of text. The helper applies local scoring and uses the journal lock to deduplicate the session and message pair against retained recommendations. The journal stores a digest of the pair. Prompt-driven commands use the same path. Local controls stay in OpenCode. A missing or timed-out helper leaves native admission intact. These recommendations describe drafts, and do not establish which prompts the host eventually delivers.
+1. The [prompt hook](https://opencode.ai/docs/build/plugins/server/#prompt-admission) sees a draft before attachment resolution. It passes text and correlation IDs to a short-lived Go process over JSON stdio. The request is limited to 512 KiB with up to 64 KiB of text. Duplicate callbacks for a draft share its in-flight scorer or reuse its cached choice. The helper applies local scoring and uses the journal lock to deduplicate the session and message pair against retained recommendations. The journal stores a digest of the pair. Prompt-driven commands use the same path. Local controls stay in OpenCode. A missing or timed-out helper leaves native admission intact. These recommendations describe drafts, and do not establish which prompts the host eventually delivers.
 2. The Go scorer returns the configured binding for the selected slot. It uses the same reasoning calculation with a separate OpenCode variant ladder. Bindings require the matching checkout and exact Z.ai provider ID. Live routing is disabled with the `privacy` metric or disabled history. OpenCode rechecks the catalog for an enabled model and any explicit variant, and checks tool support, modalities, context and endpoint compatibility before changing models.
 3. The `experimental.model.resolve` hook handles `primary` requests only. It rechecks the session location and matches a draft by session and message ID in OpenCode's committed transcript. An idle marker or completed final reply establishes a fresh boundary. Tool continuations reuse the active choice when the transcript still identifies the same prompt and OpenCode still selects the same native model and variant. An inbox cancellation discards only the matching draft. A terminal execution event retires drafts confirmed delivered before that event. A queued draft can wait through tool work and activate when its own prompt is delivered. Steering during unfinished work or any ambiguous boundary keeps the native selection and the local recommendation.
 
@@ -508,7 +508,22 @@ The Linux amd64 executable had no dynamic interpreter or dynamic section. The fi
 - **Replay.** With no hosts on PATH, the fixtures check a changed Codex scope vector and a changed OpenCode variant. Both preserve the original explanation and saved bytes. Stats count the two accepted ordinary Codex turns and exclude both adapters' shadow recommendations. Go tests cover saved probability distributions, missing branch evidence, pins, topic overrides and cache thresholds.
 - **Privacy.** Codex is the supported private adapter. The local tool verified outbound network denial and exclusion of a protected fixture file, then wrote a marker recovered through local decryption of the age archive. The runner checks ordinary provider requests, Codex state, launcher diagnostics, saved reports, the checkout and the ciphertext for private markers after reset. OpenCode's [private-mode limitation](#agent-integrations) is checked before admission.
 
-[GEAR-033](TODO.md#measure-whether-routing-helps) tracks focused host cases for duplicate admission, cancellation while a helper is returning, absent variant evidence and cross-provider rejection by the resolver when both providers are available.
+### OpenCode admission and resolver checks
+
+Build `/tmp/thinkgear-combined` as above and run from the repository root with Node.js 24, Python 3, Git and OpenCode V2 2.6.7 on PATH. Pass `--previous /path/to/older/thinkgear` to the Python runner to exercise a managed plugin upgrade.
+
+```sh
+bwrap --unshare-user --unshare-net --die-with-parent --ro-bind / / \
+  --tmpfs /run --dev /dev --proc /proc --bind /tmp /tmp -- \
+  env PYTHONDONTWRITEBYTECODE=1 timeout 90 sh -c '
+    node tests/opencode_callbacks.mjs "$1" &&
+    python3 tests/opencode_overlap.py "$1" "$2"
+  ' sh /tmp/thinkgear-combined "$(command -v opencode)"
+```
+
+The [callback fixture](tests/opencode_callbacks.mjs) drives the installed plugin and real Go scorer through duplicate callbacks and cancellation while the scorer's reply is held. The fixture injects callback timing that the public OpenCode API does not expose.
+
+The [host fixture](tests/opencode_overlap.py) checks variants and exact provider matching with both Z.ai provider IDs enabled against loopback. OpenCode 2.6.7 can omit the assistant's variant field after a model switch with no ladder. The loopback request verifies that effort in this case matches a native request using the target model's default.
 
 Defer SQLite, a daemon and learned profiles until a concrete bottleneck appears.
 

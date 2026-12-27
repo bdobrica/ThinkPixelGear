@@ -105,6 +105,7 @@ export default Plugin.define({
     const hooks = { prompt: "unavailable", resolve: "unavailable" }
     const events = new AbortController()
     const turns = new Map<string, Turn>()
+    const admissions = new Map<string, Promise<void>>()
     const stillInstalled = async () => {
       const current = await lstat(source)
       return !events.signal.aborted && current.ino === installed.ino && current.dev === installed.dev
@@ -113,7 +114,6 @@ export default Plugin.define({
     let admissionBridge = false
     let routingEligible = false
     let lastOverride: Selection | undefined
-    let admissionsInFlight = 0
     let pending = Promise.resolve()
     let queued = false
     const sample = () => {
@@ -170,36 +170,43 @@ export default Plugin.define({
     try {
       await ctx.session.hook("prompt", async ({ sessionID, messageID, prompt }) => {
         observe("prompt")
-        if (admissionsInFlight >= 8) return
         const key = turnKey(sessionID, messageID)
+        const admission = admissions.get(key)
+        if (admission) return admission
+        if (admissions.size >= 8) return
         const now = Date.now()
-        const turn: Turn = { sessionID, expires: now + 5 * 60_000 }
         for (const [key, entry] of turns) {
           if (!entry.native && entry.expires <= now) turns.delete(key)
         }
-        if (turns.size < 128 && !turns.has(key)) turns.set(key, turn)
-        admissionsInFlight++
-        try {
-          if (!await stillInstalled()) return
-          const reply = await admit(ctx.location.directory, sessionID, messageID, prompt?.text, events.signal)
-          if (reply && !admissionBridge) {
-            admissionBridge = true
-            sample()
+        if (turns.has(key)) return
+        const turn: Turn = { sessionID, expires: now + 5 * 60_000 }
+        if (turns.size < 128) turns.set(key, turn)
+        const scoring = (async () => {
+          try {
+            if (!await stillInstalled()) return
+            const reply = await admit(ctx.location.directory, sessionID, messageID, prompt?.text, events.signal)
+            if (reply && !admissionBridge) {
+              admissionBridge = true
+              sample()
+            }
+            const choice = reply?.selection
+            if (turns.get(key) === turn && reply?.status === "recorded" && choice &&
+                zai.has(choice.providerID) && id(choice.id) &&
+                (choice.variant === undefined || id(choice.variant))) {
+              turn.choice = choice
+              routingEligible = true
+              sample()
+            }
+          } catch {
+            // A scoring failure leaves the native draft alone.
+          } finally {
+            if (!turn.choice && turns.get(key) === turn) turns.delete(key)
+            admissions.delete(key)
           }
-          const choice = reply?.selection
-          if (turns.get(key) === turn && reply?.status === "recorded" && choice &&
-              zai.has(choice.providerID) && id(choice.id) &&
-              (choice.variant === undefined || id(choice.variant))) {
-            turn.choice = choice
-            routingEligible = true
-            sample()
-          }
-        } catch {
-          // A scoring failure leaves the native draft alone.
-        } finally {
-          if (!turn.choice && turns.get(key) === turn) turns.delete(key)
-          admissionsInFlight--
-        }
+        })()
+        // Keep the scorer associated with this ID even if the draft is cancelled.
+        admissions.set(key, scoring)
+        return scoring
       })
       hooks.prompt = "registered"
     } catch {}

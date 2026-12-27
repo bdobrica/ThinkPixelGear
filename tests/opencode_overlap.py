@@ -178,7 +178,7 @@ variants = ["high"]
             with opener.open(request, timeout=8) as response:
                 return json.loads(response.read() or b"null")
 
-        check_turns(root, repo, api, calls, doctor)
+        check_turns(root, repo, api, calls, doctor, policy, host_policy)
         assert host_policy.read_bytes() == original_policy
     finally:
         server.terminate()
@@ -215,7 +215,7 @@ def check_offline(root, repo, env, gear, policy):
     print("OpenCode offline replay, report redaction and plugin removal passed.", flush=True)
 
 
-def check_turns(root, repo, api, calls, doctor):
+def check_turns(root, repo, api, calls, doctor, policy, host_policy):
     def eventually(check):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -225,10 +225,13 @@ def check_turns(root, repo, api, calls, doctor):
         raise AssertionError("OpenCode did not reach the expected fixture state")
 
     def selection(model, variant, provider=PROVIDER):
-        return dict(id=model, variant=variant, providerID=provider)
+        result = dict(id=model, providerID=provider)
+        if variant is not None:
+            result["variant"] = variant
+        return result
 
-    def session():
-        return api("/api/session", {"directory": str(repo), "model": selection(PICKER, "max")})["data"]["id"]
+    def session(model=None):
+        return api("/api/session", {"directory": str(repo), "model": model or selection(PICKER, "max")})["data"]["id"]
 
     def send(sid, text, delivery="steer"):
         return api(f"/api/session/{sid}/prompt", {"text": text, "delivery": delivery})["data"]["id"]
@@ -327,21 +330,84 @@ def check_turns(root, repo, api, calls, doctor):
     lock_dir = root / "state/thinkgear/privacy"
     lock_dir.mkdir(mode=0o700)
     checkout_digest = sha256(os.fsencode(repo.resolve())).hexdigest()
-    (lock_dir / f"{checkout_digest}.lock").touch(mode=0o600)
+    lock = lock_dir / f"{checkout_digest}.lock"
+    lock.touch(mode=0o600)
     start = len(calls)
     sid = session()
     send(sid, LOCKED)
     assert assistant_models(transcript(sid)) == [selection(PICKER, "max")]
     assert calls[start:] == [(PICKER, "max", [LOCKED], [])]
     assert journal.read_text() == history
+    lock.unlink()
     print("OpenCode overlap, cancellation, same-provider routing, native policy and privacy diagnostics passed.")
+
+    def expect_selection(text, native, expected, requested, wire_effort):
+        start = len(calls)
+        sid = session(native)
+        mid = send(sid, text)
+        messages = transcript(sid)
+        assert [m["id"] for m in messages if m["type"] == "user"] == [mid]
+        assert assistant_models(messages) == [expected], assistant_models(messages)
+        assert calls[start:] == [(expected["id"], wire_effort, [text], [])], calls[start:]
+        seen = (root / "models.jsonl").read_text().splitlines()
+        assert len(seen) == len(calls) and json.loads(seen[-1]) == expected
+        recommendation = json.loads(journal.read_text().splitlines()[-1])
+        assert recommendation["admission_id"] == sha256(f"{sid}\0{mid}".encode()).hexdigest()
+        assert recommendation["requested"] == requested
+
+    original_rules = policy.read_text()
+    original_host = host_policy.read_bytes()
+    picker = selection(PICKER, "max")
+    default_topic = selection(TOPIC, None)
+    catalog = api("/api/model")["data"]
+    invalid_variant = "fixture-unadvertised"
+    target, = (m for m in catalog if m["providerID"] == PROVIDER and m["id"] == TOPIC and m["enabled"])
+    assert invalid_variant not in {variant["id"] for variant in target["variants"]}
+    try:
+        # A missing ladder keeps the native variant for the same model.
+        policy.write_text(original_rules.replace('variants = ["high"]\n', ""))
+        expect_selection(ORDINARY, picker, picker, dict(provider=PROVIDER, model=PICKER, effort=""), "max")
+
+        # Compare a model change without a ladder to the host's default for the target.
+        low_slot = f'[opencode.low]\nid = "{PICKER}"\nvariants = ["high"]\n'
+        target_slot = f'[opencode.low]\nid = "{TOPIC}"\n'
+        policy.write_text(original_rules.replace(low_slot, target_slot))
+        target_choice = dict(provider=PROVIDER, model=TOPIC, effort="")
+        expect_selection(ORDINARY, default_topic, selection(TOPIC, "default"), target_choice, None)
+        expect_selection(ORDINARY, picker, default_topic, target_choice, calls[-1][1])
+        policy.write_text(original_rules.replace(low_slot, target_slot + f'variants = ["{invalid_variant}"]\n'))
+        expect_selection(ORDINARY, picker, picker, dict(target_choice, effort=invalid_variant), "max")
+
+        # Both providers are allowed and catalogued. Only the exact native provider may route.
+        policy.write_text(original_rules)
+        host_settings = json.loads(original_host)
+        host_settings["policies"].append(dict(action="provider.use", resource="zai", effect="allow"))
+        host_policy.write_text(json.dumps(host_settings))
+        api("/api/location/reload", method="POST")
+        required = {(provider, mid) for provider in (PROVIDER, "zai") for mid in (PICKER, TOPIC)}
+        eventually(lambda: required <= {
+            (m["providerID"], m["id"]) for m in api("/api/model")["data"] if m["enabled"]
+        })
+        eventually(lambda: "thinkpixelgear" in {
+            p["id"] for p in api("/api/plugin")["data"] if p["state"]["status"] == "active"
+        })
+        target_choice = dict(provider=PROVIDER, model=TOPIC, effort="low")
+        expect_selection(QUEUED, picker, selection(TOPIC, "low"), target_choice, "low")
+        standard = selection(PICKER, "max", "zai")
+        expect_selection(QUEUED, standard, standard, target_choice, "max")
+        policy.write_text(original_rules.replace(f'provider = "{PROVIDER}"', 'provider = "zai"'))
+        expect_selection(QUEUED, standard, selection(TOPIC, "low", "zai"), dict(target_choice, provider="zai"), "low")
+    finally:
+        policy.write_text(original_rules)
+        host_policy.write_bytes(original_host)
+    print("OpenCode native variant defaults, unadvertised variant and exact provider matching passed.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("thinkgear", type=Path)
     parser.add_argument("opencode", type=Path)
-    parser.add_argument("--previous", type=Path, help="GEAR-027 binary for the managed upgrade check")
+    parser.add_argument("--previous", type=Path, help="Previous managed plugin's binary for the upgrade check")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="thinkgear-opencode-") as directory:
         run_trial(Path(directory), args.thinkgear.resolve(), args.opencode.resolve(),

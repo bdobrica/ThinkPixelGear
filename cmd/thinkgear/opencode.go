@@ -32,6 +32,8 @@ const (
 	openCodeShadowPluginHash = "3538e64e4d8ad03e59c116cf94ae19d3a32bf0109dc0fc921b24a5d1238dd0ca"
 	// Published GEAR-027 routing bridge body.
 	openCodeRoutingPluginHash = "9ecb3f3c1c12005bf1c0bb56e821b2d37e02d67a452918e6fb67d2beab1b9118"
+	// Published GEAR-028 queue-aware bridge body.
+	openCodeQueuePluginHash = "354d403fdd868f73696d07163f439e6887858d11019f333e9be10afd5dd49d83"
 )
 
 func openCodePluginDir() (string, error) {
@@ -180,8 +182,10 @@ func managedOpenCodePlugin(data []byte) bool {
 	encoded, hasPath := bytes.CutPrefix(line, []byte(openCodeBinaryLine))
 	_, bundledBody, _ := bytes.Cut(openCodePlugin, []byte("\n"))
 	bodyHash := fmt.Sprintf("%x", sha256.Sum256(body))
+	knownBody := bytes.Equal(body, bundledBody) || bodyHash == openCodeShadowPluginHash ||
+		bodyHash == openCodeRoutingPluginHash || bodyHash == openCodeQueuePluginHash
 	var exe string
-	if !ok || !hasPath || (!bytes.Equal(body, bundledBody) && bodyHash != openCodeShadowPluginHash && bodyHash != openCodeRoutingPluginHash) ||
+	if !ok || !hasPath || !knownBody ||
 		json.Unmarshal(encoded, &exe) != nil || !filepath.IsAbs(exe) {
 		return false
 	}

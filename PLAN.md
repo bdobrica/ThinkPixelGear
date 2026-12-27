@@ -422,6 +422,8 @@ Extend the [local decision records](#inspect-the-decision-tree) with usage, task
 
 `/ok` and `/stuck` update the latest finished decision from the current launcher when its record is still retained. They write only the user’s outcome tag under the journal lock. Untagged results have an unknown user outcome regardless of the host status. Both controls work without a model or classifier request.
 
+`thinkgear stats` reads the retained journal for the current checkout offline. It groups ordinary launcher attempts by their recorded selection source and outcome and counts one correction for each recorded correction cue. Per-accepted-task figures use one accepted tag per result and include elapsed time and reported tokens from the same source’s stuck and unknown outcomes. Token totals use the latest usage saved for each turn. The report shows coverage and requires usage on every turn in a source to report its tokens per accepted task. See the [comparison workflow](README.md#compare-routed-and-pinned-turns).
+
 - `thinkgear replay` applies new weights, thresholds and policies to saved evidence offline. Show old and new scores, slot, effort and the first rule that changed the result. If new questions or branches require absent evidence, report the gap. Never resend a historical prompt.
 - `thinkgear stats` extends the early comparison: correction rate, elapsed time, decision latency, usage and cost per accepted task against always-low, medium, high and local-only baselines. Include classifier calls, retries, tool iterations and rework. Show quota and time where subscriptions hide prices. Track unknown outcomes separately. For fourth-slot decisions, track whether the user accepted the result and how often the preference triggered on unrelated tasks.
 

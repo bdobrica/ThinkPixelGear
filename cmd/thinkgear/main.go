@@ -35,6 +35,7 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear [--config FILE] tree
        thinkgear [--config FILE] explain --last|DECISION_ID
        thinkgear watch
+       thinkgear stats
        thinkgear history clear
        thinkgear install|uninstall codex|opencode
        thinkgear [--config FILE] decisions use jev|openai|local
@@ -53,6 +54,7 @@ codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
 explain         Show a saved decision for the current checkout.
 watch           Follow newly saved decisions for the current checkout.
+stats           Compare saved ordinary turns by selection source and outcome.
 history clear   Delete saved decisions for the current checkout.
 install codex   Register the recommendation-only Codex hook for review.
 uninstall codex Remove ThinkPixelGear's Codex hook registration.
@@ -80,7 +82,7 @@ config validate Check the user policy offline.
 	switch {
 	case len(args) == 0,
 		len(args) == 1 && slices.Contains(help, args[0]),
-		len(args) == 2 && (args[0] == "codex" || args[0] == "config") && slices.Contains(help, args[1]):
+		len(args) == 2 && (args[0] == "codex" || args[0] == "config" || args[0] == "stats") && slices.Contains(help, args[1]):
 		fmt.Fprint(out, usage)
 		return 0
 	case slices.Equal(args, []string{"config", "path"}):
@@ -97,6 +99,8 @@ config validate Check the user policy offline.
 		command = "history clear"
 	case explicitPath == "" && slices.Equal(args, []string{"watch"}):
 		command = "watch"
+	case explicitPath == "" && slices.Equal(args, []string{"stats"}):
+		command = "stats"
 	case explicitPath == "" && slices.Equal(args, []string{"install", "codex"}):
 		command = "install codex"
 	case explicitPath == "" && slices.Equal(args, []string{"uninstall", "codex"}):
@@ -147,6 +151,9 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	}
 	if command == "history clear" {
 		return clearDecisionHistory(out)
+	}
+	if command == "stats" {
+		return printDecisionStats(out)
 	}
 	if command == "watch" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

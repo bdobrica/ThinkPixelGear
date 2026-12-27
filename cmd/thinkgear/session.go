@@ -292,17 +292,9 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 
 	note := s.pendingSummary
 	s.pendingSummary = ""
-	var recommendation routeDecision
-	var nextTask taskState
-	if note == "" {
-		var err error
-		recommendation, nextTask, err = s.evaluatePrompt(current, input, out)
-		if err != nil {
-			return err
-		}
-	} else {
-		repo := s.disclosure.repoFacts(&s.specifications)
-		recommendation, nextTask = current.rubrics.evaluate(input, repo, s.task, s.bindings)
+	recommendation, nextTask, err := s.evaluatePrompt(current, input, out, note == "")
+	if err != nil {
+		return err
 	}
 	reason = s.selectRoute(&recommendation, current.Models.Sensitive, pin, source)
 	s.lastDecision = recommendation
@@ -359,7 +351,7 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 		return err
 	default:
 	}
-	decision.turn, err = s.server.runTurnWith(params, lines, out, interrupt, &s.nextApprovalNumber, turnOptions{approvedNote: note})
+	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber, turnOptions{approvedNote: note})
 	if err != nil {
 		return err
 	}
@@ -374,9 +366,9 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	return err
 }
 
-func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writer) (routeDecision, taskState, error) {
+func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writer, classifierAllowed bool) (routeDecision, taskState, error) {
 	repo := s.disclosure.repoFacts(&s.specifications)
-	if current.Router.DecisionProvider != "jev" {
+	if !classifierAllowed || current.Router.DecisionProvider != "jev" {
 		decision, next := current.rubrics.evaluate(input, repo, s.task, s.bindings)
 		return decision, next, nil
 	}
@@ -441,6 +433,9 @@ func (s *promptSession) verifyPrivacyEntry() error {
 		return err
 	}
 	s.disclosure = d
+	if err := verifyPrivateStateLocation(s.privateLock, profile.checkout); err != nil {
+		return err
+	}
 	if s.privateGuard == nil {
 		s.privateGuard, err = acquirePrivacyGuard(s.privateLock)
 		if err != nil {
@@ -528,7 +523,7 @@ func (s *promptSession) runPrivateTurn(input string, lines *promptInput, out io.
 		Input: [1]textInput{{Type: "text", Text: input}},
 	}
 	var approvals int
-	return conversation.server.runTurnWith(params, lines, out, interrupt, &approvals, turnOptions{private: true, onMessage: onMessage})
+	return conversation.server.runTurn(params, lines, out, interrupt, &approvals, turnOptions{private: true, onMessage: onMessage})
 }
 
 func (s *promptSession) holdAfterPrivateFailure(out io.Writer) error {

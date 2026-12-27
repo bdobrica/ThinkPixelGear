@@ -73,11 +73,7 @@ type turnOptions struct {
 	approvedNote string
 }
 
-func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int) (hostTurn, error) {
-	return s.runTurnWith(params, in, out, interrupt, approvalNumber, turnOptions{})
-}
-
-func (s *appServer) runTurnWith(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int, opts turnOptions) (hostTurn, error) {
+func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int, opts turnOptions) (hostTurn, error) {
 	s.startReading()
 	var wire any = params
 	if opts.approvedNote != "" {

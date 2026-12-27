@@ -76,6 +76,26 @@ func TestPrivacyLockPersistsWithoutGuard(t *testing.T) {
 	}
 }
 
+func TestPrivateStateCannotResolveInsideCheckout(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{repo, alias} {
+		if err := verifyPrivateStateLocation(filepath.Join(path, "new", "project.lock"), repo); err == nil {
+			t.Fatalf("accepted private state under %s", path)
+		}
+	}
+	if err := verifyPrivateStateLocation(filepath.Join(dir, "new", "project.lock"), repo); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrivateSnapshotLeavesCredentialsAndSymlinksOut(t *testing.T) {
 	dir := t.TempDir()
 	cwd := filepath.Join(dir, "repo")

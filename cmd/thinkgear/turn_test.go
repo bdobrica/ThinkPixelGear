@@ -258,7 +258,7 @@ func TestTurnDisconnectDoesNotReplay(t *testing.T) {
 	var out bytes.Buffer
 	params := turnStartParams{ThreadID: "fixture-thread", Input: [1]textInput{{Type: "text", Text: "original prompt"}}}
 	number := 0
-	_, err := server.runTurn(params, &lines, &out, nil, &number)
+	_, err := server.runTurn(params, &lines, &out, nil, &number, turnOptions{})
 	close(server.stopReading)
 	if err == nil || !strings.Contains(err.Error(), "Codex turn outcome unknown") || out.String() != "Partial\n" {
 		t.Fatalf("unexpected disconnect: %q, %v", &out, err)

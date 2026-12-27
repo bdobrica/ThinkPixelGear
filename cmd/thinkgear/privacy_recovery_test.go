@@ -84,7 +84,7 @@ func TestPrivateCancelIgnoresLateEvents(t *testing.T) {
 	var approvals int
 	for _, status := range []string{"interrupted", "completed"} {
 		params := turnStartParams{ThreadID: "local", Model: "local-model", Input: [1]textInput{{Type: "text", Text: status}}}
-		turn, err := server.runTurnWith(params, &promptInput{}, &output, interrupt, &approvals, turnOptions{private: true})
+		turn, err := server.runTurn(params, &promptInput{}, &output, interrupt, &approvals, turnOptions{private: true})
 		if err != nil || turn.Status != status {
 			t.Fatalf("private turn = %v, %v", turn, err)
 		}

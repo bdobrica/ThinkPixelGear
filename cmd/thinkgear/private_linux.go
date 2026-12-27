@@ -71,7 +71,8 @@ func (r privateRuntime) command(ctx context.Context, mounts []string, mode strin
 		"--tmpfs", "/tmp", "--tmpfs", "/state", "--tmpfs", privateWorkdir,
 		"--ro-bind", r.launcher, "/gear/thinkgear", "--ro-bind", r.ollama, "/gear/bin/ollama",
 		"--ro-bind", r.codex, "/gear/codex", "--ro-bind", r.age, "/gear/age",
-		"--ro-bind", r.profile.models, "/models",
+		"--ro-bind", filepath.Join(r.profile.models, "manifests"), "/models/manifests",
+		"--ro-bind", filepath.Join(r.profile.models, "blobs"), "/models/blobs",
 		"--ro-bind-try", filepath.Join(filepath.Dir(filepath.Dir(r.ollama)), "lib", "ollama"), "/gear/lib/ollama",
 		"--setenv", "HOME", "/state", "--setenv", "CODEX_HOME", "/state/codex",
 		"--setenv", "PATH", "/gear:/usr/bin:/bin", "--setenv", "SHELL", "/bin/sh",
@@ -315,7 +316,7 @@ func checkRuntimeProcess(model, recipient string, ready func() int) string {
 	if err != nil || len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 || interfaces[0].Flags&net.FlagUp == 0 {
 		return "network"
 	}
-	if _, err := exec.CommandContext(ctx, "/bin/sh", "-c", "test -w /work && test -w /state").Output(); err != nil {
+	if _, err := exec.CommandContext(ctx, "/bin/sh", "-c", "test -w /work && test -w /state && test -x /usr/bin/cp && test -x /usr/bin/tar").Output(); err != nil {
 		return "storage"
 	}
 	if err := exec.CommandContext(ctx, "/gear/age", "-r", recipient).Run(); err != nil {

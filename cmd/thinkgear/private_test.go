@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,11 @@ func TestPrivateConversationDoesNotCreateOrdinaryDecisions(t *testing.T) {
 	profile := privateProfile{model: "fixture-local", effort: "low"}
 	var sent, out bytes.Buffer
 	s := promptSession{privateRequested: true}
+	s.currentPolicy.Router.DecisionProvider = "jev"
+	s.jevClient = &http.Client{Transport: jevTransportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an active private conversation contacted Jev")
+		return nil, nil
+	})}
 	ephemeral := true
 	opened := providerTestOpened(&promptSession{cwd: privateWorkdir}, "private-thread", privateProvider, "", profile.model, profile.effort, ephemeral)
 	opened["approvalPolicy"] = "never"

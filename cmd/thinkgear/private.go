@@ -127,6 +127,28 @@ func privateLockPresent(path string) (bool, error) {
 	}
 }
 
+func verifyPrivateStateLocation(lock, checkout string) error {
+	directory := filepath.Dir(lock)
+	for parent := directory; ; parent = filepath.Dir(parent) {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err == nil {
+			remainder, err := filepath.Rel(parent, directory)
+			if err != nil {
+				break
+			}
+			rel, err := filepath.Rel(checkout, filepath.Join(resolved, remainder))
+			if err == nil && !filepath.IsLocal(rel) {
+				return nil
+			}
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) || parent == filepath.Dir(parent) {
+			break
+		}
+	}
+	return errors.New("private lock and archive storage must be outside the checkout")
+}
+
 func runDoctor(path string, out io.Writer) error {
 	p, err := readPolicy(path)
 	if err != nil {
@@ -142,7 +164,14 @@ func runDoctor(path string, out io.Writer) error {
 	}
 	profile, err := p.privateProfile(path, d)
 	if err == nil {
-		err = checkPrivateRuntime(context.Background(), profile)
+		var lock string
+		lock, err = privateLockPath(d)
+		if err == nil {
+			err = verifyPrivateStateLocation(lock, profile.checkout)
+		}
+		if err == nil {
+			err = checkPrivateRuntime(context.Background(), profile)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("private execution is unavailable: %w", err)

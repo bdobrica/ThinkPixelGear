@@ -20,6 +20,10 @@ import (
 const (
 	jevEndpoint      = "https://api.typesafe.ai/v1/systemone"
 	jevCredential    = "TYPESAFE_API_KEY"
+	hostedJevOrigin  = "https://jevtypesafeai.com"
+	hostedJevURL     = hostedJevOrigin + "/api/v1/decide"
+	hostedJevKey     = "JEV_API_KEY"
+	jevBaseURLEnv    = "JEV_BASE_URL"
 	jevResponseLimit = 64 << 10
 	jevMinConfidence = 0.5
 )
@@ -77,15 +81,16 @@ type choiceJudgment struct {
 }
 
 type jevEvaluation struct {
-	ctx     context.Context
-	client  *http.Client
-	preview io.Writer
-	fields  []string
-	key     string
-	blocked string
-	err     error
-	calls   int
-	elapsed time.Duration
+	ctx      context.Context
+	client   *http.Client
+	preview  io.Writer
+	fields   []string
+	endpoint string
+	key      string
+	blocked  string
+	err      error
+	calls    int
+	elapsed  time.Duration
 }
 
 // All questions in a batch see its entire state. Group only eligible rules
@@ -171,8 +176,15 @@ func newJevEvaluation(ctx context.Context, p policy, path string, disclosure dis
 	case len(jev.fields) == 0:
 		jev.blocked = "no fields approved for Jev"
 	default:
-		jev.key = os.Getenv(jevCredential)
-		if strings.TrimSpace(jev.key) == "" {
+		switch strings.TrimSpace(os.Getenv(jevBaseURLEnv)) {
+		case "":
+			jev.endpoint, jev.key = jevEndpoint, os.Getenv(jevCredential)
+		case hostedJevOrigin, hostedJevOrigin + "/", hostedJevURL:
+			jev.endpoint, jev.key = hostedJevURL, os.Getenv(hostedJevKey)
+		default:
+			jev.blocked = "unsupported JEV_BASE_URL"
+		}
+		if jev.blocked == "" && strings.TrimSpace(jev.key) == "" {
 			jev.blocked = "Jev credential unavailable"
 		}
 	}
@@ -253,7 +265,7 @@ func (jev *jevEvaluation) ask(request jevRequest) (map[string]json.RawMessage, s
 		return nil, "could not encode Jev state"
 	}
 	_, jev.err = fmt.Fprintf(jev.preview, "Jev disclosure preview · %s · rules %s\n  State %s\n",
-		jevEndpoint, strings.Join(slices.Sorted(maps.Keys(request.Questions)), ", "), state)
+		jev.endpoint, strings.Join(slices.Sorted(maps.Keys(request.Questions)), ", "), state)
 	if jev.err != nil {
 		return nil, "could not show Jev disclosure preview"
 	}
@@ -261,7 +273,7 @@ func (jev *jevEvaluation) ask(request jevRequest) (map[string]json.RawMessage, s
 	if err != nil {
 		return nil, "could not encode Jev request"
 	}
-	req, err := http.NewRequestWithContext(jev.ctx, http.MethodPost, jevEndpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(jev.ctx, http.MethodPost, jev.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, "could not prepare Jev request"
 	}

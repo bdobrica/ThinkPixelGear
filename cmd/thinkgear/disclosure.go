@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var decisionCredentialNames = []string{jevCredential, "THINKGEAR_OPENAI_API_KEY"}
+var decisionCredentialNames = []string{jevCredential, hostedJevKey, "THINKGEAR_OPENAI_API_KEY"}
 
 var credentialText = regexp.MustCompile(`(?i)\b(?:[a-z][a-z0-9_-]*[_-])?(?:api[_-]?key|access[_-]?token|password|client[_-]?secret)["']?\s*[:=]\s*["']?[^\s"']` +
 	`|\bauthorization["']?\s*:\s*bearer\s+\S|-----begin [a-z ]*private key-----|\bsk-[a-z0-9_-]{16,}`)

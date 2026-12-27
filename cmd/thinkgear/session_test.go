@@ -31,13 +31,15 @@ func TestCodexStrictHoldsAfterRemap(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("GEAR_FIXTURE_LOG", log)
 	t.Setenv("TYPESAFE_API_KEY", "synthetic-jev-value")
+	t.Setenv("JEV_API_KEY", "synthetic-hosted-jev-value")
+	t.Setenv("JEV_BASE_URL", hostedJevURL)
 	t.Setenv("THINKGEAR_OPENAI_API_KEY", "synthetic-openai-value")
 	catalog, err := json.Marshal([]catalogModel{testCatalogModel("gpt-6-luna", "medium", "low", "medium", "high")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
-if [ "${TYPESAFE_API_KEY+x}${THINKGEAR_OPENAI_API_KEY+x}" ]; then
+if [ "${TYPESAFE_API_KEY+x}${JEV_API_KEY+x}${JEV_BASE_URL+x}${THINKGEAR_OPENAI_API_KEY+x}" ]; then
     printf 'credential inherited\n' >> "$GEAR_FIXTURE_LOG"
     exit 1
 fi
@@ -62,6 +64,7 @@ done
 		"gpt-6-luna", "gpt-6-luna",
 		"/status", "/why",
 		"TYPESAFE_API_KEY=synthetic-jev-value",
+		"Here is synthetic-hosted-jev-value",
 		"Here is synthetic-openai-value",
 		"Read .env.local before changing the flag.",
 		"/sensitive", "/why", "Check the sensitive fixture.",
@@ -82,7 +85,7 @@ done
 		"Ordinary session. No Codex thread or turn is active.":                         1,
 		"Ordinary session. Codex thread fixture-thread is idle.":                       1,
 		"No routing decision yet.":                                                     3,
-		"Held locally. The prompt appears to contain a credential.":                    2,
+		"Held locally. The prompt appears to contain a credential.":                    3,
 		"Held locally. The prompt names a protected path.":                             2,
 		"Held locally. " + sensitiveHold:                                               1,
 		"Held locally. " + privateHold:                                                 4,
@@ -102,7 +105,7 @@ done
 			t.Errorf("%q occurred %d times, want %d in %q", message, got, count, &out)
 		}
 	}
-	for _, private := range []string{"synthetic-jev-value", "synthetic-openai-value", ".env.local", ".env.ignored", "Check the private fixture.", "documented flag", "Keep going.", "past exit"} {
+	for _, private := range []string{"synthetic-jev-value", "synthetic-hosted-jev-value", "synthetic-openai-value", ".env.local", ".env.ignored", "Check the private fixture.", "documented flag", "Keep going.", "past exit"} {
 		if strings.Contains(out.String()+diagnostics.String(), private) {
 			t.Error("prompt content appeared in output or diagnostics")
 		}

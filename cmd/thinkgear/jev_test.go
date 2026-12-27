@@ -32,6 +32,7 @@ const jevScopeAnswer = `{"type":"choice","choice":"one_known_edit","probabilitie
 const jevFollowupAnswer = `{"type":"choice","choice":"investigation","probabilities":{"known_fix":0,"investigation":1,"unclear":0},"confidence":1}`
 
 func TestJevOrdinaryFollowup(t *testing.T) {
+	t.Setenv(jevBaseURLEnv, "")
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
@@ -163,7 +164,7 @@ func TestJevDependentRulesUseWinningChoiceAndTheirOwnFields(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	jev := &jevEvaluation{
-		ctx: ctx, preview: io.Discard,
+		ctx: ctx, preview: io.Discard, endpoint: jevEndpoint,
 		fields: []string{"prompt_summary", "repo_profile", "task_state", "specification_summary"},
 		client: &http.Client{Transport: jevTransportFunc(func(req *http.Request) (*http.Response, error) {
 			calls++
@@ -197,6 +198,7 @@ func TestJevDependentRulesUseWinningChoiceAndTheirOwnFields(t *testing.T) {
 }
 
 func TestJevRequiresOptInOutsideCheckout(t *testing.T) {
+	t.Setenv(jevBaseURLEnv, "")
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
@@ -234,6 +236,45 @@ func TestJevRequiresOptInOutsideCheckout(t *testing.T) {
 	}
 }
 
+func TestJevHostedEndpointUsesSeparateCredential(t *testing.T) {
+	const directKey, hostedKey = "synthetic-direct-key", "synthetic-hosted-key"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "thinkgear.toml")
+	config := append(slices.Clone(defaultPolicy), []byte("\n[sharing.jev]\nremote_fields = [\"prompt_summary\"]\n")...)
+	if err := os.WriteFile(path, config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := disclosureCheck{roots: []string{filepath.Join(dir, "repo")}}
+	t.Setenv(jevCredential, directKey)
+	t.Setenv(hostedJevKey, hostedKey)
+	for _, trial := range []struct {
+		base, endpoint, key, blocked string
+	}{
+		{base: "", endpoint: jevEndpoint, key: directKey},
+		{base: hostedJevOrigin, endpoint: hostedJevURL, key: hostedKey},
+		{base: hostedJevURL, endpoint: hostedJevURL, key: hostedKey},
+		{base: hostedJevURL + "?secret=marker", blocked: "unsupported JEV_BASE_URL"},
+		{base: "https://example.test/api/v1/decide", blocked: "unsupported JEV_BASE_URL"},
+		{base: "http://jevtypesafeai.com", blocked: "unsupported JEV_BASE_URL"},
+	} {
+		t.Setenv(jevBaseURLEnv, trial.base)
+		jev := newJevEvaluation(t.Context(), p, path, check, io.Discard, nil)
+		if jev.endpoint != trial.endpoint || jev.key != trial.key || jev.blocked != trial.blocked {
+			t.Fatalf("unexpected Jev endpoint or credential selection for %q", trial.base)
+		}
+	}
+	t.Setenv(jevBaseURLEnv, hostedJevURL)
+	t.Setenv(hostedJevKey, "")
+	jev := newJevEvaluation(t.Context(), p, path, check, io.Discard, nil)
+	if jev.key != "" || jev.blocked != "Jev credential unavailable" {
+		t.Fatal("hosted endpoint accepted a direct credential")
+	}
+}
+
 func TestJevDistributionValidation(t *testing.T) {
 	for _, invalid := range []string{
 		strings.Replace(jevScopeAnswer, "0.75", "0.71", 1),
@@ -259,6 +300,7 @@ func TestJevDistributionValidation(t *testing.T) {
 }
 
 func TestJevFallbackSession(t *testing.T) {
+	t.Setenv(jevBaseURLEnv, "")
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
@@ -395,7 +437,7 @@ func TestJevBatchesShareDeadline(t *testing.T) {
 	deadline, _ := ctx.Deadline()
 	calls := 0
 	jev := &jevEvaluation{
-		ctx: ctx, preview: io.Discard,
+		ctx: ctx, preview: io.Discard, endpoint: jevEndpoint,
 		fields: []string{"prompt_summary", "repo_profile", "task_state", "specification_summary"},
 		client: &http.Client{Transport: jevTransportFunc(func(req *http.Request) (*http.Response, error) {
 			calls++

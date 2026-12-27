@@ -89,7 +89,9 @@ Ordinary history stays local and omits prompts, file contents and keys. Set `his
 
 ## Add Jev
 
-Jev can score eligible rules with complexity and reasoning alone. The evaluator currently uses `TYPESAFE_API_KEY` from the launcher's environment. Get a key from the [TypeSafe console](https://console.typesafe.ai) and provide it through your usual secret environment setup.
+Jev can score eligible rules with complexity and reasoning alone. For direct TypeSafe access, obtain a key from the [TypeSafe console](https://console.typesafe.ai) and provide `TYPESAFE_API_KEY` in the launcher's environment.
+
+For the independent hosted gateway, provide its key as `JEV_API_KEY` and set `JEV_BASE_URL=https://jevtypesafeai.com/api/v1/decide`. The origin `https://jevtypesafeai.com` also selects that endpoint. Supply these variables through your usual secret environment setup before launching ThinkPixelGear. [Hosted Jev access](https://jevtypesafeai.com/get-jev)
 
 To approve the three fields used by scope and follow-up, edit the trusted config shown by `thinkgear config path`. Keep that file outside the checkout. Set `decision_provider` in the existing `[router]` table and add a separate `[sharing.jev]` table.
 
@@ -103,7 +105,7 @@ remote_fields = ["prompt_summary", "repo_profile", "task_state"]
 
 Run `thinkgear config validate`, then open `thinkgear codex` and ask an ordinary coding question and a same-task follow-up. Before each Jev request, the launcher shows the destination, rule IDs and outgoing state. The state contains coarse local facts about the request, checkout and task. `/why` reports each accepted distribution, its weighted contribution and the time spent waiting for Jev. Set `decision_provider = "local"` to stop classifier calls on the next prompt.
 
-All Jev batches for a turn share `router.decision_timeout_ms` (1000 ms by default). If a key or field is unavailable, the request fails, or an answer is missing, invalid or below 0.5 confidence, the affected rules score locally. The launcher prints each fallback reason once before submission and shows it on the affected rules in `/why`. A coding provider rejection ends the attempt without resubmitting the prompt.
+All Jev batches for a turn share `router.decision_timeout_ms` (1000 ms by default). Adjust it in the existing `[router]` table if the gateway needs more time. If a key or field is unavailable, the request fails, or an answer is missing, invalid or below 0.5 confidence, the affected rules score locally. The launcher prints each fallback reason once before submission and shows it on the affected rules in `/why`. A coding provider rejection ends the attempt without resubmitting the prompt.
 
 Keep credentials out of TOML and command arguments. The [Jev checklist](TODO.md#connect-jev) tracks the planned credential-store and activation commands. [OpenAI Decisions](PLAN.md#decision-services) is a planned alternative.
 

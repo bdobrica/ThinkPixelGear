@@ -338,7 +338,9 @@ Local rules are the default. Jev is the first remote option. OpenAI Decisions is
 
 ### Credentials and activation
 
-The Jev evaluator accepts the environment override and explicit TOML approval in a user config outside the checkout. The following CLI workflow is planned.
+The Jev evaluator accepts credentials from the environment and explicit TOML field approval in a user config outside the checkout. Direct TypeSafe calls use `TYPESAFE_API_KEY`. An explicit `JEV_BASE_URL` selecting the hosted gateway uses its separate `JEV_API_KEY`. Only the documented HTTPS origin and decision URL select that gateway. Requests use the selected service's key. A redirect ends the request. ThinkPixelGear reads these settings from its process environment. [Hosted Jev access](https://jevtypesafeai.com/get-jev)
+
+The following CLI workflow is planned.
 
 1. **Save a key.** `thinkgear auth set jev` reads from a terminal with echo disabled. Store the key in the user’s OS credential store under the service name. Repeating the command replaces it. With no available store, explain how to supply an environment variable. Never fall back to plaintext TOML, prompt through a piped installer or accept a key as an argument.
 2. **Choose the service.** `thinkgear decisions use jev` checks for a usable key source, shows the destination and proposed field names, and requests explicit approval. Update only `router.decision_provider` and the selected service’s allowlist after confirmation. Show a local preview before the first disclosure. Cancellation leaves the prior policy in place. Saving a key alone cannot enable sharing.
@@ -352,6 +354,7 @@ Treat an unavailable key, rejected credential or missing field permission as a l
 | Evaluator | Minimal integration |
 | --- | --- |
 | [TypeSafe Jev](https://docs.typesafe.ai/introduction/quickstart) | POST `https://api.typesafe.ai/v1/systemone` with `state` and keyed questions. Use Choice for the named vectors, [Score](https://docs.typesafe.ai/primitives/score) for ordered rubrics and Noul for a binary probability. Map keys back to stable rule IDs. |
+| [Hosted Jev gateway](https://jevtypesafeai.com/jev/api) | POST `https://jevtypesafeai.com/api/v1/decide` with the same Choice request using the gateway credential. |
 | [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions) | POST `https://api.openai.com/v1/decisions` with [API authentication](https://developers.openai.com/api/reference/overview#authentication), a supported decision model, `input` and named questions. Normalize choice, score and predicate answers. Handle [individual refusals](https://developers.openai.com/api/reference/resources/decisions/methods/create) as missing evidence. The decision model is independent of the coding model. |
 
 For example, set `decision_provider = "jev"` under `[router]` and `remote_fields = ["prompt_summary", "repo_profile", "task_state"]` under `[sharing.jev]`. This permits the scope and follow-up batch. The bootstrap rubric stays local because it needs `specification_summary`. The equivalent OpenAI setting lives under `[sharing.openai]`. A missing or empty list permits no classifier calls. Never reuse approval across providers.

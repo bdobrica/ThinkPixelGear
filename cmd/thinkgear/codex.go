@@ -42,7 +42,8 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 	cmd.Env = make([]string, 0, len(env))
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
-		if slices.Contains(decisionCredentialNames, strings.ToUpper(name)) {
+		name = strings.ToUpper(name)
+		if slices.Contains(decisionCredentialNames, name) || name == jevBaseURLEnv {
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)

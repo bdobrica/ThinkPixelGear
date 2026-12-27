@@ -140,6 +140,9 @@ export default { id: "gear28-fixture", async setup(ctx) {
                        stdout=subprocess.DEVNULL)
     install = subprocess.check_output([gear, "install", "opencode"], cwd=repo, env=env, text=True)
     assert PRIVACY_NOTICE in install and "Open or reload" in doctor()
+    installed = config / "plugins/thinkpixelgear/index.ts"
+    source = Path(__file__).resolve().parents[1] / "cmd/thinkgear/plugins/thinkpixelgear.ts"
+    assert installed.read_bytes().partition(b"\n")[2] == source.read_bytes().partition(b"\n")[2]
     subprocess.run([gear, "config", "init"], cwd=repo, env=env, check=True, stdout=subprocess.DEVNULL)
     policy = root / "config/thinkgear/thinkgear.toml"
     rules = policy.read_text().replace(
@@ -180,6 +183,36 @@ variants = ["high"]
     finally:
         server.terminate()
         server.wait(timeout=5)
+
+    check_offline(root, repo, env, gear, policy)
+    subprocess.run([gear, "uninstall", "opencode"], cwd=repo, env=env, check=True, stdout=subprocess.DEVNULL)
+    assert not installed.exists() and (fixture / "index.ts").exists()
+    assert host_policy.read_bytes() == original_policy
+
+
+def check_offline(root, repo, env, gear, policy):
+    env = dict(env, PATH=str(root / "empty-path"))
+
+    def inspect(*args):
+        return subprocess.check_output([gear, *args], cwd=repo, env=env, text=True, timeout=10)
+
+    journal, = (root / "state/thinkgear/history").glob("*.jsonl")
+    history = journal.read_bytes()
+    candidate = root / "candidate.toml"
+    candidate.write_text(policy.read_text().replace('variants = ["high"]', 'variants = ["max"]'))
+    candidate_bytes = candidate.read_bytes()
+    original = inspect("--config", candidate, "explain", "--last")
+    replay = inspect("--config", candidate, "replay")
+    assert replay.count("Shadow recommendation") == len(history.splitlines())
+    assert any(line.startswith("  Original") and line.endswith(f"{PICKER} · high effort") for line in replay.splitlines())
+    assert any(line.startswith("  Replayed") and line.endswith(f"{PICKER} · max effort") for line in replay.splitlines())
+    assert "First change · models · effort ladder or default" in replay
+    stats = inspect("stats")
+    assert stats.strip() == "No saved ordinary turns for this checkout."
+    assert inspect("--config", candidate, "explain", "--last") == original
+    assert journal.read_bytes() == history and candidate.read_bytes() == candidate_bytes
+    assert all(value not in original + replay + stats for value in (READ, ORDINARY, CANCELLED, LOCKED, PROTECTED))
+    print("OpenCode offline replay, report redaction and plugin removal passed.", flush=True)
 
 
 def check_turns(root, repo, api, calls, doctor):

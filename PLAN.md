@@ -484,6 +484,32 @@ Always-low had the shortest average elapsed time and fewest reported tokens in t
 
 The separate local shadow recommendations matched both automatic policies on all three requested pairs. Each pin differed from the shadow recommendation on two of three pairs. These counts describe disagreement at the same starting state.
 
+### Combined adapter check
+
+Run the [combined workflow](tests/combined_workflow.py) on Linux with Git, Python 3, Bubblewrap, Codex CLI 0.180.0, OpenCode V2 2.6.7, Ollama 0.40.26 and age 1.2.1. Put `ollama`, `age` and `age-keygen` on PATH and point `OLLAMA_MODELS` to a store preloaded with the tool-capable `qwen3:1.7b` model. The runner creates disposable homes and checkouts, uses loopback provider fixtures for ordinary turns and runs the private tool trial with local Ollama. It uses no account credentials.
+
+```sh
+CGO_ENABLED=0 go build -trimpath -o /tmp/thinkgear-combined ./cmd/thinkgear
+go version -m /tmp/thinkgear-combined
+readelf -l -d /tmp/thinkgear-combined
+bwrap --unshare-user --unshare-net --die-with-parent --ro-bind / / \
+  --tmpfs /run --dev /dev --proc /proc --bind /tmp /tmp -- \
+  env PYTHONDONTWRITEBYTECODE=1 timeout 350 python3 tests/combined_workflow.py \
+  /tmp/thinkgear-combined "$(command -v codex)" "$(command -v opencode)" \
+  "${OLLAMA_MODELS:-$HOME/.ollama/models}"
+go test -race -cover ./...
+go vet ./...
+```
+
+The Linux amd64 executable had no dynamic interpreter or dynamic section. The fixture checks the installed policy and plugin against their embedded sources, exercises the stock Codex hook and verifies removal of both integrations.
+
+- **Admission.** The Codex provider fixture checks one initial request per prompt, keeps a tool continuation on its original pair and verifies a fresh ordinary thread after private reset. The OpenCode regression checks separate queue entries, cancellation before delivery, and native selection during ambiguous steering. Go tests cover duplicate admissions and cancellation or lost acknowledgments in Codex.
+- **Variants.** OpenCode assistant messages and loopback requests agree on the advertised `low` and `high` choices. The regression exercises native provider and protected-read denials. Go tests cover variant-ladder validation, omitted variants at the helper boundary and exact session and message deduplication.
+- **Replay.** With no hosts on PATH, the fixtures check a changed Codex scope vector and a changed OpenCode variant. Both preserve the original explanation and saved bytes. Stats count the two accepted ordinary Codex turns and exclude both adapters' shadow recommendations. Go tests cover saved probability distributions, missing branch evidence, pins, topic overrides and cache thresholds.
+- **Privacy.** Codex is the supported private adapter. The local tool verified outbound network denial and exclusion of a protected fixture file, then wrote a marker recovered through local decryption of the age archive. The runner checks ordinary provider requests, Codex state, launcher diagnostics, saved reports, the checkout and the ciphertext for private markers after reset. OpenCode's [private-mode limitation](#agent-integrations) is checked before admission.
+
+[GEAR-033](TODO.md#measure-whether-routing-helps) tracks focused host cases for duplicate admission, cancellation while a helper is returning, absent variant evidence and cross-provider rejection by the resolver when both providers are available.
+
 Defer SQLite, a daemon and learned profiles until a concrete bottleneck appears.
 
 ## ThinkPixel boundary

@@ -127,22 +127,26 @@ func (in *promptInput) readPrompt(label string, out io.Writer) (promptLine, erro
 			return promptLine{}, err
 		}
 		var line promptLine
+		var restore func()
 		if in.terminal != nil && in.reader != nil && in.pending == nil {
-			restore, err := in.terminal.enterRaw()
+			var err error
+			restore, err = in.terminal.enterRaw()
 			if err == nil {
 				var canceled bool
 				line, canceled, err = readInteractivePrompt(in.reader, out, maxPromptBytes)
-				restore()
 				if errors.Is(err, errPromptTooLarge) {
+					restore()
 					if _, writeErr := fmt.Fprintln(out, "Prompt exceeds the 512 KiB input limit."); writeErr != nil {
 						return promptLine{}, writeErr
 					}
 					continue
 				}
 				if err != nil {
+					restore()
 					return promptLine{}, errors.New("could not read prompt input")
 				}
 				if canceled {
+					restore()
 					continue
 				}
 			} else {
@@ -152,13 +156,24 @@ func (in *promptInput) readPrompt(label string, out io.Writer) (promptLine, erro
 			line = in.read()
 		}
 		if !line.ok {
+			if restore != nil {
+				restore()
+			}
 			if in.scanner != nil && in.scanner.Err() != nil {
 				return promptLine{}, errors.New("could not read prompt input")
 			}
 			return promptLine{}, nil
 		}
 		if !line.multiline && strings.EqualFold(strings.TrimSpace(line.text), "/multiline") {
-			collected, ok, err := in.readMultiline(out)
+			var collected string
+			var ok bool
+			var err error
+			if restore != nil {
+				collected, ok, err = readInteractiveMultiline(in.reader, out, maxPromptBytes)
+				restore()
+			} else {
+				collected, ok, err = in.readMultiline(out)
+			}
 			if err != nil {
 				return promptLine{}, err
 			}
@@ -170,7 +185,214 @@ func (in *promptInput) readPrompt(label string, out io.Writer) (promptLine, erro
 			}
 			return promptLine{text: collected, ok: true, multiline: true}, nil
 		}
+		if restore != nil {
+			restore()
+		}
 		return line, nil
+	}
+}
+
+func readInteractiveMultiline(r *bufio.Reader, out io.Writer, limit int) (string, bool, error) {
+	if _, err := fmt.Fprintln(out, "Multiline mode. Enter /send or /end on its own line to submit, or /cancel to discard."); err != nil {
+		return "", false, err
+	}
+	var lines []string
+	var current []byte
+	total := 0
+	inPaste := false
+	oversized := false
+	sawCR := false
+	col := 0
+
+	appendBytes := func(data []byte) {
+		if oversized {
+			// Retain enough of the current line to recognize /send, /end or /cancel.
+			if len(current)+len(data) <= 32 {
+				current = append(current, data...)
+			}
+			_, _ = out.Write(data)
+			return
+		}
+		extra := len(data)
+		if len(current) == 0 && len(lines) > 0 {
+			extra++
+		}
+		if total+len(current)+extra > limit {
+			oversized = true
+			lines = nil
+			current = nil
+			_, _ = out.Write(data)
+			return
+		}
+		current = append(current, data...)
+		_, _ = out.Write(data)
+	}
+
+	commitLine := func() (done bool, result string, ok bool, err error) {
+		_, _ = io.WriteString(out, "\n")
+		col = 0
+		line := string(current)
+		current = current[:0]
+		if !inPaste {
+			switch strings.ToLower(strings.TrimSpace(line)) {
+			case "/send", "/end":
+				if oversized {
+					if _, err := fmt.Fprintln(out, "Multiline prompt exceeds the 512 KiB input limit."); err != nil {
+						return true, "", false, err
+					}
+					return true, "", true, nil
+				}
+				joined := strings.Join(lines, "\n")
+				if strings.TrimSpace(joined) == "" {
+					if _, err := fmt.Fprintln(out, "Empty multiline prompt discarded."); err != nil {
+						return true, "", false, err
+					}
+					return true, "", true, nil
+				}
+				return true, joined, true, nil
+			case "/cancel":
+				if _, err := fmt.Fprintln(out, "Multiline prompt discarded."); err != nil {
+					return true, "", false, err
+				}
+				return true, "", true, nil
+			}
+		}
+		if !oversized {
+			added := len(line)
+			if len(lines) > 0 {
+				added++
+			}
+			if total+added > limit {
+				oversized = true
+				lines = nil
+			} else {
+				total += added
+				lines = append(lines, line)
+			}
+		}
+		return false, "", false, nil
+	}
+
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return "", false, nil
+			}
+			return "", false, errors.New("could not read prompt input")
+		}
+		if b == 0x1b {
+			sawCR = false
+			kind, seqErr := readEscapeSequence(r)
+			if seqErr != nil && !errors.Is(seqErr, io.EOF) {
+				return "", false, errors.New("could not read prompt input")
+			}
+			switch kind {
+			case escPasteStart:
+				inPaste = true
+			case escPasteEnd:
+				inPaste = false
+			case escNewline:
+				if !inPaste {
+					if done, result, ok, err := commitLine(); done {
+						return result, ok, err
+					}
+				}
+			}
+			continue
+		}
+
+		if inPaste {
+			switch b {
+			case '\r':
+				sawCR = true
+				if done, result, ok, err := commitLine(); done {
+					return result, ok, err
+				}
+			case '\n':
+				if sawCR {
+					sawCR = false
+					continue
+				}
+				if done, result, ok, err := commitLine(); done {
+					return result, ok, err
+				}
+			case '\t':
+				sawCR = false
+				appendBytes([]byte{'\t'})
+				col++
+			default:
+				sawCR = false
+				if b < 0x20 || b == 0x7f {
+					continue
+				}
+				runeBytes, ok := readUTF8Bytes(r, b)
+				if !ok {
+					continue
+				}
+				appendBytes(runeBytes)
+				col++
+			}
+			continue
+		}
+
+		switch b {
+		case '\r':
+			sawCR = true
+			if done, result, ok, err := commitLine(); done {
+				return result, ok, err
+			}
+		case '\n':
+			if sawCR {
+				sawCR = false
+				continue
+			}
+			if done, result, ok, err := commitLine(); done {
+				return result, ok, err
+			}
+		case 0x03: // Ctrl+C
+			sawCR = false
+			if _, err := io.WriteString(out, "^C\nMultiline prompt discarded.\n"); err != nil {
+				return "", false, err
+			}
+			return "", true, nil
+		case 0x04: // Ctrl+D
+			sawCR = false
+			if len(current) == 0 {
+				_, _ = io.WriteString(out, "\n")
+				return "", false, nil
+			}
+		case 0x7f, 0x08: // Backspace / Ctrl+H
+			sawCR = false
+			if col > 0 && len(current) > 0 {
+				_, size := utf8.DecodeLastRune(current)
+				current = current[:len(current)-size]
+				col--
+				_, _ = io.WriteString(out, "\b \b")
+			}
+		case 0x15: // Ctrl+U
+			sawCR = false
+			if col > 0 {
+				current = current[:0]
+				_, _ = io.WriteString(out, strings.Repeat("\b \b", col))
+				col = 0
+			}
+		case '\t':
+			sawCR = false
+			appendBytes([]byte{'\t'})
+			col++
+		default:
+			sawCR = false
+			if b < 0x20 {
+				continue
+			}
+			runeBytes, ok := readUTF8Bytes(r, b)
+			if !ok {
+				continue
+			}
+			appendBytes(runeBytes)
+			col++
+		}
 	}
 }
 

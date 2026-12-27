@@ -100,6 +100,39 @@ func TestInteractivePromptEditingControlsAndLimits(t *testing.T) {
 	})
 }
 
+func TestInteractiveMultilineLongLineAndControls(t *testing.T) {
+	t.Run("5023-char line and bracketed /end literal", func(t *testing.T) {
+		longLine := "start-" + strings.Repeat("a", 5013) + "-end"
+		stream := longLine + "\r\n\x1b[200~/end\r\nliteral\x1b[201~\r/end\r"
+		var out bytes.Buffer
+		got, ok, err := readInteractiveMultiline(bufio.NewReader(strings.NewReader(stream)), &out, maxPromptBytes)
+		if err != nil || !ok {
+			t.Fatalf("readInteractiveMultiline returned (ok=%v, err=%v)", ok, err)
+		}
+		want := longLine + "\n/end\nliteral"
+		if got != want {
+			t.Fatalf("got len=%d, want len=%d", len(got), len(want))
+		}
+	})
+
+	t.Run("oversized multiline recovers on /end", func(t *testing.T) {
+		stream := strings.Repeat("z", 128) + "\r/end\r"
+		var out bytes.Buffer
+		got, ok, err := readInteractiveMultiline(bufio.NewReader(strings.NewReader(stream)), &out, 64)
+		if err != nil || !ok || got != "" || !strings.Contains(out.String(), "exceeds the 512 KiB input limit") {
+			t.Fatalf("unexpected oversized result: got=%q ok=%v err=%v out=%q", got, ok, err, &out)
+		}
+	})
+
+	t.Run("ctrl-c discards multiline", func(t *testing.T) {
+		var out bytes.Buffer
+		got, ok, err := readInteractiveMultiline(bufio.NewReader(strings.NewReader("draft line\rpartial\x03")), &out, maxPromptBytes)
+		if err != nil || !ok || got != "" || !strings.Contains(out.String(), "Multiline prompt discarded.") {
+			t.Fatalf("unexpected ctrl-c result: got=%q ok=%v err=%v out=%q", got, ok, err, &out)
+		}
+	})
+}
+
 func TestMultilineAcceptanceSubmitsOneTurnAndOneHistoryRecord(t *testing.T) {
 	stack := buildHundredLineStackTracePrompt()
 	if got := strings.Count(stack, "\n") + 1; got < 100 {

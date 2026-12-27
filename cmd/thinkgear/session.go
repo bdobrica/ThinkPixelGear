@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -22,12 +23,13 @@ type promptSession struct {
 	checkoutHold              string
 	privateRequested          bool
 	sensitiveOnce             bool
-	sensitivePinned           bool
+	pin                       modelPin
 	setupOrdinary             func(policy) error
 	policyPath                string
 	currentPolicy             policy
 	specifications            specificationCache
 	bindings                  ordinaryBindings
+	catalog                   []catalogModel
 	task                      taskState
 	lastDecision              routeDecision
 	nextDecisionID            int
@@ -46,8 +48,6 @@ func (s *promptSession) holdReason() string {
 		return privateHold
 	case s.checkoutHold != "":
 		return s.checkoutHold
-	case s.sensitiveOnce || s.sensitivePinned:
-		return sensitiveHold
 	default:
 		return ""
 	}
@@ -104,17 +104,24 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/sensitive, /privacy on|off, /auto\nDuring a turn, press Ctrl+C to cancel. Approval prompts also accept /cancel.", false
+		return "/status, /why, /help, /exit\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/privacy on|off\nDuring a turn, press Ctrl+C to cancel. Approval prompts also accept /cancel.", false
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":
 		if reason := s.holdReason(); reason != "" {
 			return "Held locally. " + reason, false
 		}
+		status := "Ordinary session. No Codex thread or turn is active."
 		if s.thread.ID != "" {
-			return "Ordinary session. Codex thread " + s.thread.ID + " is idle.", false
+			status = "Ordinary session. Codex thread " + s.thread.ID + " is idle."
 		}
-		return "Ordinary session. No Codex thread or turn is active.", false
+		if s.pin.slot != "" {
+			status += " Pinned " + s.pin.slot + " slot."
+		}
+		if s.sensitiveOnce {
+			status += " Sensitive slot requested for the next prompt."
+		}
+		return status, false
 	case "/why":
 		if s.lastDecision.id != 0 {
 			return s.lastDecision.explain(), false
@@ -138,32 +145,37 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		if s.privateRequested {
 			return "Held locally. " + privateHold, false
 		}
-		s.sensitiveOnce = args == ""
-		if s.sensitiveOnce {
-			return "The next prompt will be held. " + sensitiveHold, false
+		if args != "" {
+			return "Use /sensitive without arguments.", false
 		}
-		return "Held locally. " + sensitiveHold, false
+		s.sensitiveOnce = true
+		return "Sensitive slot requested for the next prompt.", false
 	case "/model":
-		fields := strings.Fields(strings.ToLower(args))
-		if len(fields) > 0 {
-			switch fields[0] {
-			case "private":
-				return s.requestPrivacy(), false
-			case "sensitive":
-				if s.privateRequested {
-					return "Held locally. " + privateHold, false
-				}
-				s.sensitivePinned = true
-				return "Held locally. " + sensitiveHold, false
-			}
+		fields := strings.Fields(args)
+		if len(fields) == 1 && strings.EqualFold(fields[0], "private") {
+			return s.requestPrivacy(), false
 		}
-		return "Ordinary model pins are unavailable.", false
+		if s.privateRequested {
+			return "Held locally. " + privateHold, false
+		}
+		if len(fields) == 0 || len(fields) > 2 {
+			return "Use /model <low|medium|high|sensitive> [effort].", false
+		}
+		slot := strings.ToLower(fields[0])
+		if slot != "sensitive" && !slices.Contains(ordinarySlots[:], slot) {
+			return "Use /model <low|medium|high|sensitive> [effort].", false
+		}
+		s.pin = modelPin{slot: slot}
+		if len(fields) == 2 {
+			s.pin.effort = fields[1]
+		}
+		return "Pinned " + slot + " slot.", false
 	case "/auto":
-		s.sensitiveOnce, s.sensitivePinned = false, false
+		s.sensitiveOnce, s.pin = false, modelPin{}
 		if reason := s.holdReason(); reason != "" {
 			return "Held locally. " + reason, false
 		}
-		return "Ordinary selection restored.", false
+		return "Automatic selection restored.", false
 	}
 	if strings.HasPrefix(command, "/") && !strings.ContainsAny(command[1:], "/\\.") {
 		return "Unknown local command. Enter /help for controls.", false
@@ -173,10 +185,13 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 
 func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {
 	reason := s.holdReason()
-	refresh := !s.privateRequested && !s.sensitiveOnce && !s.sensitivePinned
+	pin, source := s.pin, "pin"
+	if s.sensitiveOnce {
+		pin, source = modelPin{slot: "sensitive"}, "one-shot"
+	}
 	s.sensitiveOnce = false
 	var current policy
-	if refresh {
+	if !s.privateRequested {
 		var err error
 		current, err = s.reloadPolicy()
 		if err != nil {
@@ -193,6 +208,9 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	if reason == "" {
 		reason = s.disclosure.checkPrompt(input)
 	}
+	if reason == "" && pin.slot == "sensitive" && current.rubrics.topic == nil {
+		reason = sensitiveHold + " Enable the sensitive metric in the policy."
+	}
 	if reason != "" {
 		_, err := fmt.Fprintln(out, "Held locally. "+reason)
 		return err
@@ -205,10 +223,21 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	defer signal.Stop(interrupt)
 
 	recommendation, nextTask := current.rubrics.evaluate(input, s.disclosure.repoFacts(&s.specifications), s.task, s.bindings)
+	reason = s.selectRoute(&recommendation, current.Models.Sensitive, pin, source)
 	s.lastDecision = recommendation
 	s.nextDecisionID++
 	decision := &s.lastDecision
 	decision.id = s.nextDecisionID
+	if reason != "" {
+		decision.dispatch = "Held locally. " + reason
+		_, err := fmt.Fprintln(out, decision.dispatch)
+		return err
+	}
+	if decision.fallback != "" {
+		if _, err := fmt.Fprintln(out, decision.fallback+" Using the ordinary candidate."); err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintf(out, "Prompt passed local checks. Recommendation · %s · t%d\n", decision.String(), decision.id); err != nil {
 		return err
 	}
@@ -258,7 +287,7 @@ func (s *promptSession) reloadPolicy() (policy, error) {
 func (s *promptSession) requestPrivacy() string {
 	s.closeOrdinary()
 	s.privateRequested = true
-	s.sensitiveOnce, s.sensitivePinned = false, false
+	s.sensitiveOnce, s.pin = false, modelPin{}
 	s.task, s.lastDecision = taskState{}, routeDecision{}
 	s.specifications = specificationCache{}
 	return "Held locally. " + privateHold
@@ -270,5 +299,6 @@ func (s *promptSession) closeOrdinary() {
 		s.server = nil
 	}
 	s.thread, s.threadStartErr = codexThread{}, nil
+	s.catalog = nil
 	s.settingsUpdateUnavailable = false
 }

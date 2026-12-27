@@ -21,7 +21,7 @@ const (
 type localRule struct {
 	id               string
 	weight           float64
-	choices          map[string][2]float64
+	choices          map[string][3]float64
 	inputs, needs    []string
 	when             string
 	defaultCondition bool
@@ -31,21 +31,29 @@ type localRule struct {
 type localRubrics struct {
 	cuts        [2]float64
 	defaultSlot int
+	topic       *topicPolicy
 	rules       []localRule // Dependencies precede their consumers.
 }
 
 var localRuleSpecs = map[string]struct {
 	choices, inputs, needs []string
 	when                   string
+	topicChoices           map[string]string
 }{
 	"scope": {
 		choices: []string{"one_known_edit", "specified_implementation", "open_investigation", "unclear"},
 		inputs:  []string{"prompt_summary", "repo_profile", "task_state"},
+		topicChoices: map[string]string{
+			"one_known_edit": "quoted_fixture_edit", "open_investigation": "quoted_fixture_investigation",
+		},
 	},
 	"followup": {
 		choices: []string{"known_fix", "investigation", "unclear"},
 		inputs:  []string{"prompt_summary", "repo_profile", "task_state"},
 		when:    followupCondition,
+		topicChoices: map[string]string{
+			"known_fix": "quoted_known_fix", "investigation": "quoted_investigation",
+		},
 	},
 	"bootstrap": {
 		choices: []string{"actionable", "design_missing"},
@@ -57,12 +65,12 @@ var localRuleSpecs = map[string]struct {
 
 var conditionFacts = []string{"repo.is_new", "task.same_task", "task.has_prior_turn"}
 
-func compileLocalRubrics(cuts [2]float64, defaultSlot int, rules []rulePolicy) (localRubrics, error) {
-	graph := localRubrics{cuts: cuts, defaultSlot: defaultSlot}
+func compileLocalRubrics(cuts [2]float64, defaultSlot int, rules []rulePolicy, topic *topicPolicy) (localRubrics, error) {
+	graph := localRubrics{cuts: cuts, defaultSlot: defaultSlot, topic: topic}
 	byID := make(map[string]localRule, len(rules))
 	var weight float64
 	for i, configured := range rules {
-		rule, err := compileLocalRule(configured)
+		rule, err := compileLocalRule(configured, topic != nil)
 		if err != nil {
 			return localRubrics{}, fmt.Errorf("rules entry %d: %w", i+1, err)
 		}
@@ -107,7 +115,7 @@ func compileLocalRubrics(cuts [2]float64, defaultSlot int, rules []rulePolicy) (
 	return graph, nil
 }
 
-func compileLocalRule(rule rulePolicy) (localRule, error) {
+func compileLocalRule(rule rulePolicy, sensitive bool) (localRule, error) {
 	spec, ok := localRuleSpecs[rule.ID]
 	if !ok {
 		return localRule{}, errors.New("id has no local rubric")
@@ -146,14 +154,23 @@ func compileLocalRule(rule rulePolicy) (localRule, error) {
 	result := localRule{
 		id: rule.ID, weight: rule.Weight, inputs: inputs, needs: needs,
 		when: when, defaultCondition: when == spec.when,
-		choices: make(map[string][2]float64, len(spec.choices)),
+		choices: make(map[string][3]float64, len(spec.choices)),
 	}
 	for _, label := range spec.choices {
 		vector := rule.Choices[label]
 		if len(vector) < 2 || len(vector) == 3 && vector[2] > 0 {
 			return localRule{}, fmt.Errorf("%s.choices must include an ordinary vector for %s", rule.ID, label)
 		}
-		result.choices[label] = [2]float64{vector[0], vector[1]}
+		result.choices[label] = [3]float64{vector[0], vector[1]}
+	}
+	if sensitive {
+		for _, label := range spec.topicChoices {
+			if vector := rule.Choices[label]; vector != nil {
+				var scores [3]float64
+				copy(scores[:], vector)
+				result.choices[label] = scores
+			}
+		}
 	}
 	return result, nil
 }

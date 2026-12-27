@@ -215,7 +215,7 @@ Support `--json` on all three CLI views, with one JSON object per line for `watc
 
 ## Sensitive work
 
-Add `"sensitive"` to `router.metrics` to enable a fourth destination for topics where the user prefers a less restrictive model. Set `sensitive_at = 0.70` under `[router]` or accept that default. Append the binding below. Use the actual provider ID and available levels from [Z.ai’s Codex setup](https://docs.z.ai/devpack/tool/codex). Hosted [content policies](https://docs.z.ai/api-reference/api-code) and agent permissions still apply.
+Add `"sensitive"` to `router.metrics` to enable a fourth destination for topics where the user prefers a different model. Set `sensitive_at = 0.70` under `[router]` or accept that default. Configure a binding advertised by the active Codex provider. The binding below illustrates GLM-5.4 for use when the active provider offers it. Use the actual provider ID and available levels from [Z.ai’s Codex setup](https://docs.z.ai/devpack/tool/codex). Hosted [content policies](https://docs.z.ai/api-reference/api-code) and agent permissions still apply.
 
 This is the most machinery for the narrowest need: the third coordinate, threshold, one-shot and pin commands and the cross-provider history policy exist to serve it. It costs nothing while disabled and no earlier milestone depends on it. The [early comparison](#evidence-and-evaluation) decides whether the ordinary path is worth extending this way.
 
@@ -227,16 +227,16 @@ reasoning_levels = ["low", "high", "max"]
 default_reasoning = "max"
 ```
 
-With this metric enabled, a rule may add a third coordinate, sensitivity. Two-value choices still work and imply zero topic preference. For example, a user who prefers GLM for quoted moderation fixtures can add these entries to the named `[rules.choices]` tables and tell each question to use them only for direct work on the quotations.
+With this metric enabled, a rule may add a third coordinate, sensitivity. Two-value choices still work and imply zero topic preference. For a local trial, add `sensitive_phrases = ["synthetic quotation"]` to `[router]` and the topic variants below to the corresponding `[rules.choices]` tables. The local evaluator matches configured phrases in the current prompt after disclosure checks. It ignores case and collapses whitespace. If a phrase matches and an active rule has a variant for its chosen ordinary label, the variant supplies the score vector. Rule dependencies keep using the ordinary label. With no matching variant, the rule uses its ordinary vector. `tree` shows the available vectors and cutoff. `/why` records the maximum from active topic choices and the selected route. Both keep the matched text out of inspection output.
 
-| Rule | New choice | Complexity, reasoning, sensitivity |
-| --- | --- | --- |
-| `scope` | `quoted_fixture_edit` | `[0.10, 0.20, 1.00]` |
-| `scope` | `quoted_fixture_investigation` | `[0.95, 0.90, 1.00]` |
-| `followup` | `quoted_known_fix` | `[0.10, 0.20, 1.00]` |
-| `followup` | `quoted_investigation` | `[0.95, 0.90, 1.00]` |
+| Rule | Ordinary choice | Topic variant | Complexity, reasoning, sensitivity |
+| --- | --- | --- | --- |
+| `scope` | `one_known_edit` | `quoted_fixture_edit` | `[0.10, 0.20, 1.00]` |
+| `scope` | `open_investigation` | `quoted_fixture_investigation` | `[0.95, 0.90, 1.00]` |
+| `followup` | `known_fix` | `quoted_known_fix` | `[0.10, 0.20, 1.00]` |
+| `followup` | `investigation` | `quoted_investigation` | `[0.95, 0.90, 1.00]` |
 
-For the [worked example](#score-calculation), a follow-up split 80% quoted investigation and 20% ordinary investigation preserves both 0.70 scores and gives `S = 0.80`. Select GLM-5.4 at max effort. A quoted fixture edit alone gets low effort. When the metric is off, exclude choices with a positive third value from the active rubric. Retain the first two coordinates of ordinary choices. Require an ordinary choice in each base rule and omit topic-only rules entirely. Never edit the stored config to disable a metric.
+For the [worked example](#score-calculation), a future distribution of 80% quoted investigation and 20% ordinary investigation preserves both 0.70 scores and gives `S = 0.80`. It selects the fourth slot at max effort with the example ladder. A quoted fixture edit alone gets low effort. When the metric is off, omit the topic variants and retain the first two coordinates of ordinary choices. Each base rule still requires its ordinary choices. Disabling the metric preserves the stored vectors and binding.
 
 The following decision order includes both optional features. Without them the ordinary path goes straight from local disclosure checks to complexity and reasoning.
 
@@ -260,7 +260,7 @@ flowchart TD
 ```
 
 - **Automatic choice.** With this metric enabled outside private mode, when `S >= sensitive_at` (initially 0.70), prefer the fourth slot regardless of complexity or cache. Reevaluate the next turn. A routine follow-up can go straight back to Luna. Model history, elapsed time, API keys and provider errors never raise `S` on their own.
-- **Manual choice.** In the launcher, `/sensitive` selects this slot for the next new prompt. Local controls do not consume it. `/model <slot> [effort]` pins a choice until changed or the logical session ends. A one-shot selection takes priority over a pin. `/auto` clears both. In private mode decline remote selections without queuing them. Treat `/model private` as entry into the full privacy mode. Only the privacy exit controls may end it. No command modifies the user’s prompt.
+- **Manual choice.** In the launcher, `/sensitive` selects this slot for the next attempted prompt. Local controls do not consume it. `/model <slot> [effort]` pins a choice until changed or the logical session ends. An explicit effort must appear in the model's catalog. By default the reasoning score maps onto the pinned slot's ladder. A one-shot selection takes priority over a pin. `/auto` clears both. In private mode decline remote selections without queuing them. Treat `/model private` as entry into the full privacy mode. Only the privacy exit controls may end it. No command modifies the user’s prompt.
 - **Unavailable binding.** If the automatic fourth-slot choice is missing or unsupported, display the reason and use the eligible ordinary candidate, subject to all data and access limits. For an explicit request, keep input local and explain the missing binding. If no permitted route exists, hold. A provider refusal after dispatch ends that attempt. Never automatically resubmit it to a different provider.
 
 ## Provider changes

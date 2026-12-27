@@ -132,7 +132,6 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		cwd:              cwd,
 	}
 	defer session.closeOrdinary()
-	var catalog []catalogModel
 	var configured ordinaryBindings
 	session.setupOrdinary = func(current policy) error {
 		if session.server != nil && reflect.DeepEqual(configured, current.Models.ordinaryBindings) {
@@ -144,12 +143,12 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 				return err
 			}
 			session.server = server
-			catalog, err = server.catalog()
+			session.catalog, err = server.catalog()
 			if err != nil {
 				return err
 			}
 		}
-		bindings, err := configureOrdinarySlots(path, &current, catalog, input, out, prompts)
+		bindings, err := configureOrdinarySlots(path, &current, session.catalog, input, out, prompts)
 		if err != nil {
 			return err
 		}

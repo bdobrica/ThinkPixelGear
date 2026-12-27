@@ -43,7 +43,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 **Milestone 1C.** After the first session can record decisions, a developer can compare routing with a pinned baseline on a week of real work before funding any optional feature. See [evidence and evaluation](PLAN.md#evidence-and-evaluation).
 
-- [ ] **GEAR-051** Add `/model <slot> [effort]` as a pin for the three ordinary slots, and `/ok` and `/stuck` as local controls that tag the last recorded decision. A pinned turn records `selection source = pin` and the same usage fields as a routed one. Confirm neither control submits a prompt and that `/why` shows the pin.
+- [ ] **GEAR-051** Add `/ok` and `/stuck` as local controls that tag the last recorded decision. Confirm neither control submits a prompt. GEAR-011 supplied `/model <slot> [effort]`, selection source and usage in the in-session `/why` view.
 - [ ] **GEAR-052** Add a minimal `thinkgear stats` that groups recorded ordinary turns by selection source and outcome: count, corrections, elapsed time and tokens per accepted task. Read the JSONL only; no classifier, network or model call. Keep private turns out and track unknown outcomes separately.
 - [ ] **GEAR-053** Run one week of real work alternating routed sessions with one pinned to `medium`. Compare the groups. Check low-slot follow-ups in long threads for corrections. Record in PLAN whether to continue to Jev, privacy, the fourth slot and OpenCode, whether to widen the [effort ladder](PLAN.md#model-settings), and which weight to tune first.
 
@@ -76,10 +76,10 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 **Milestone 2B.** A user can choose GLM-5.4 by task topic with local or remote scoring. It follows the early comparison and no earlier milestone depends on it. See [compound rules](PLAN.md#compound-rules) and [sensitive work](PLAN.md#sensitive-work).
 
-- [ ] **GEAR-011** Extend the ordinary `/model` pin from GEAR-051 to the [fourth slot](PLAN.md#sensitive-work), add one-shot `/sensitive` and `/auto`, and add the optional third coordinate. Test both sides of the threshold with only `sensitive` enabled, then disable it and verify standard two-value scoring. A matching topic overrides cache preference, then an unrelated typo returns to ordinary routing. An unavailable explicit choice must stay unsent.
+- [x] **GEAR-011** Added the optional [fourth slot](PLAN.md#sensitive-work), local topic phrases and the maximum third coordinate. Added `/model <slot> [effort]`, one-shot `/sensitive` and `/auto`. A local Codex fixture verified scores below and at the cutoff after a cached-token report, an unrelated typo returning to ordinary routing, two-value scoring after disabling the metric and holds for unavailable explicit choices. Provider switching and cache retention remain covered by GEAR-012 and GEAR-020.
 - [ ] **GEAR-012** Support [provider changes](PLAN.md#provider-changes) for GLM-5.4 on a configured Codex Z.ai provider. Verify a fresh thread receives no earlier conversation. Exercise opt-in forks in both directions with harmless text. Verify the policy never allows a fork at a privacy boundary. Confirm the latest branch, effort, approval policy and sandbox before submission.
 
-**Try it.** Enable only `sensitive` and try the [GLM examples](README.md#when-to-prefer-glm-54). Check the selected slot and effort independently. Turn the option off and confirm the original two-metric tree returns.
+**Try it.** Enable `sensitive` as the only optional metric and try the [topic examples](README.md#when-to-prefer-glm-54) with a fourth model on the current provider. Check the selected slot and effort independently. Turn the option off and confirm the original two-metric tree returns.
 
 ### Optional features check
 

@@ -36,22 +36,38 @@ func printTree(out io.Writer, explicitPath string) error {
 		fmt.Fprintf(table, "    Inputs %s\n", strings.Join(rule.inputs, ", "))
 		for _, label := range slices.Sorted(maps.Keys(rule.choices)) {
 			vector := rule.choices[label]
-			fmt.Fprintf(table, "    %s\tC=%g R=%g\n", label, vector[0], vector[1])
+			fmt.Fprintf(table, "    %s\tC=%g R=%g", label, vector[0], vector[1])
+			if p.rubrics.topic != nil {
+				fmt.Fprintf(table, " S=%g", vector[2])
+			}
+			fmt.Fprintln(table)
 		}
 	}
 	fmt.Fprintf(table, "Skipped rules add zero weight. Default slot with no contributing rules · %s\n", ordinarySlots[p.rubrics.defaultSlot])
 	fmt.Fprintln(table, cutSummary(p.rubrics.cuts))
 	for i, binding := range p.Models.inOrder() {
-		efforts := strings.Join(binding.ReasoningLevels, ", ")
-		if efforts == "" {
-			efforts = binding.DefaultReasoning
-			if efforts == "" {
-				efforts = "catalog default"
-			}
+		printTreeBinding(table, ordinarySlots[i], *binding)
+	}
+	if topic := p.rubrics.topic; topic != nil {
+		fmt.Fprintf(table, "Sensitive slot · max S >= %g · %d configured phrases\n", topic.threshold, len(p.Router.SensitivePhrases))
+		if validateBinding(p.Models.Sensitive) == nil {
+			printTreeBinding(table, "sensitive", p.Models.Sensitive)
+		} else {
+			fmt.Fprintln(table, "  sensitive binding unavailable")
 		}
-		fmt.Fprintf(table, "  %s\t%s/%s\t%s\n", ordinarySlots[i], binding.Provider, binding.ID, efforts)
 	}
 	return table.Flush()
+}
+
+func printTreeBinding(out io.Writer, slot string, binding modelBinding) {
+	efforts := strings.Join(binding.ReasoningLevels, ", ")
+	if efforts == "" {
+		efforts = binding.DefaultReasoning
+		if efforts == "" {
+			efforts = "catalog default"
+		}
+	}
+	fmt.Fprintf(out, "  %s\t%s/%s\t%s\n", slot, binding.Provider, binding.ID, efforts)
 }
 
 func ruleCondition(when string) string {
@@ -73,6 +89,9 @@ func (d routeDecision) explain() string {
 			fmt.Fprintf(&out, "\n  %s · skipped (%s) · weight 0", step.id, step.skipped)
 		} else {
 			fmt.Fprintf(&out, "\n  %s · %s · weight %g · C=%g R=%g", step.id, step.choice, step.weight, step.scores[0], step.scores[1])
+			if step.sensitivity != nil {
+				fmt.Fprintf(&out, " S=%g", *step.sensitivity)
+			}
 		}
 		if len(step.needs) > 0 {
 			fmt.Fprintf(&out, " · needs %s", strings.Join(step.needs, ", "))
@@ -90,10 +109,32 @@ func (d routeDecision) explain() string {
 		fmt.Fprintf(&out, "\n  C=%.6g / %g = %.6g · R=%.6g / %g = %.6g", d.totals[0], d.weight, d.scores[0], d.totals[1], d.weight, d.scores[1])
 	}
 	fmt.Fprintf(&out, "\n  %s", cutSummary(d.cuts))
+	if d.topicThreshold != nil {
+		score := d.topicResult.sensitivity
+		switch {
+		case score == nil:
+			fmt.Fprintf(&out, "\n  S=unknown · cutoff %g · no active topic choice", *d.topicThreshold)
+		case *score < *d.topicThreshold:
+			fmt.Fprintf(&out, "\n  S=%g (%s) < %g", *score, d.topicResult.id, *d.topicThreshold)
+		default:
+			fmt.Fprintf(&out, "\n  S=%g (%s) >= %g", *score, d.topicResult.id, *d.topicThreshold)
+		}
+	}
+	fmt.Fprintf(&out, "\n  Selection source · %s", d.selectionSource)
+	if d.slot != d.ordinarySlot || d.fallback != "" {
+		fmt.Fprintf(&out, " · ordinary candidate %s", d.ordinarySlot)
+	}
+	if d.fallback != "" {
+		fmt.Fprintf(&out, "\n  Fallback · %s", d.fallback)
+	}
 	if d.effortCount > 0 {
 		fmt.Fprintf(&out, "\n  Effort ladder index %d (zero-based, %d levels)", d.effortIndex, d.effortCount)
+	} else if d.effort == "unknown" {
+		fmt.Fprint(&out, "\n  Effort unavailable")
+	} else if d.effortPinned {
+		fmt.Fprint(&out, "\n  Pinned effort")
 	} else if d.weight == 0 {
-		fmt.Fprint(&out, "\n  Default slot and effort")
+		fmt.Fprint(&out, "\n  Default effort")
 	} else {
 		fmt.Fprint(&out, "\n  Fixed or catalog-default effort")
 	}

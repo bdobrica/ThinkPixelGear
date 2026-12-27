@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -32,6 +33,7 @@ type ruleResult struct {
 	when                string
 	weight              float64
 	scores              [2]float64
+	sensitivity         *float64
 }
 
 type routeDecision struct {
@@ -42,12 +44,45 @@ type routeDecision struct {
 	totals          [2]float64
 	weight          float64
 	scores          [2]float64
+	ordinarySlot    string
+	selectionSource string
+	fallback        string
+	topicThreshold  *float64
+	topicResult     ruleResult
 	effortIndex     int
 	effortCount     int
+	effortPinned    bool
 	dispatch        string
 	configured      modelSettings
 	settingsChanged bool
 	turn            hostTurn
+}
+
+type topicPolicy struct {
+	threshold float64
+	phrases   *regexp.Regexp
+}
+
+func compileTopicPolicy(threshold float64, phrases []string) (*topicPolicy, error) {
+	topic := &topicPolicy{threshold: threshold}
+	if len(phrases) == 0 {
+		return topic, nil
+	}
+	terms := make([]string, 0, len(phrases))
+	for _, phrase := range phrases {
+		normalized := strings.Join(strings.Fields(phrase), " ")
+		if normalized == "" {
+			return nil, errors.New("router.sensitive_phrases must contain nonempty phrases")
+		}
+		terms = append(terms, regexp.QuoteMeta(normalized))
+	}
+	pattern := `(?i)(?:^|[^\pL\pN_])(?:` + strings.Join(terms, "|") + `)(?:$|[^\pL\pN_])`
+	var err error
+	topic.phrases, err = regexp.Compile(pattern)
+	if err != nil {
+		return nil, errors.New("router.sensitive_phrases could not be compiled")
+	}
+	return topic, nil
 }
 
 func (r routeChoice) String() string {
@@ -103,6 +138,11 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 		facts["repo.is_new"] = repo.isNew
 	}
 	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, 0, len(r.rules))}
+	topicMatch := false
+	if r.topic != nil {
+		decision.topicThreshold = &r.topic.threshold
+		topicMatch = r.topic.phrases != nil && r.topic.phrases.MatchString(strings.Join(strings.Fields(prompt), " "))
+	}
 	var decisive ruleResult
 	for _, rule := range r.rules {
 		step := ruleResult{id: rule.id, needs: rule.needs, when: rule.when, weight: rule.weight}
@@ -125,8 +165,22 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 		case "bootstrap":
 			step.choice, step.evidence = repo.bootstrapChoice()
 		}
-		step.scores = rule.choices[step.choice]
+		// Topic variants change the vector while dependencies keep testing
+		// the ordinary rubric label.
 		facts[rule.id+".choice"] = step.choice
+		vector := rule.choices[step.choice]
+		if topicMatch {
+			label := localRuleSpecs[rule.id].topicChoices[step.choice]
+			if topicVector, ok := rule.choices[label]; ok {
+				step.choice, vector = label, topicVector
+				step.sensitivity = &vector[2]
+			}
+		}
+		step.scores = [2]float64{vector[0], vector[1]}
+		if step.sensitivity != nil && (decision.topicResult.sensitivity == nil ||
+			*step.sensitivity > *decision.topicResult.sensitivity) {
+			decision.topicResult = step
+		}
 		decision.path = append(decision.path, step)
 		if decisive.id == "" || step.choice != "unclear" &&
 			(decisive.choice == "unclear" || step.weight >= decisive.weight) {
@@ -190,7 +244,7 @@ func (d *routeDecision) selectModel(models ordinaryBindings, defaultSlot int) {
 			d.scores[i] = math.FMA(fraction, other-base, base)
 		}
 	}
-	complexity, reasoning := d.scores[0], d.scores[1]
+	complexity := d.scores[0]
 	slot := defaultSlot
 	switch {
 	case d.weight == 0:
@@ -202,11 +256,19 @@ func (d *routeDecision) selectModel(models ordinaryBindings, defaultSlot int) {
 	default:
 		slot = 0
 	}
-	binding := models.inOrder()[slot]
+	d.ordinarySlot, d.selectionSource = ordinarySlots[slot], "automatic"
+	d.bind(d.ordinarySlot, *models.inOrder()[slot], "")
+}
+
+func (d *routeDecision) bind(slot string, binding modelBinding, explicitEffort string) {
+	d.effortIndex, d.effortCount = 0, 0
+	d.effortPinned = explicitEffort != ""
 	effort := binding.DefaultReasoning
-	if n := len(binding.ReasoningLevels); d.weight > 0 && n > 0 {
-		d.effortIndex, d.effortCount = min(n-1, int(reasoning*float64(n))), n
+	if explicitEffort != "" {
+		effort = explicitEffort
+	} else if n := len(binding.ReasoningLevels); d.weight > 0 && n > 0 {
+		d.effortIndex, d.effortCount = min(n-1, int(d.scores[1]*float64(n))), n
 		effort = binding.ReasoningLevels[d.effortIndex]
 	}
-	d.slot, d.provider, d.model, d.effort = ordinarySlots[slot], binding.Provider, binding.ID, effort
+	d.slot, d.provider, d.model, d.effort = slot, binding.Provider, binding.ID, effort
 }

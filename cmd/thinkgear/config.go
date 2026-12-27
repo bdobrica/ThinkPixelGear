@@ -66,6 +66,7 @@ type policy struct {
 		Metrics           []string  `toml:"metrics"`
 		ComplexityCuts    []float64 `toml:"complexity_cuts"`
 		SensitiveAt       float64   `toml:"sensitive_at"`
+		SensitivePhrases  []string  `toml:"sensitive_phrases"`
 		DefaultSlot       string    `toml:"default_slot"`
 		DecisionProvider  string    `toml:"decision_provider"`
 		DecisionTimeoutMS int       `toml:"decision_timeout_ms"`
@@ -169,6 +170,7 @@ func writeInitialPolicy(path string) error {
 
 func decodePolicy(data []byte) (policy, error) {
 	var p policy
+	p.Router.SensitiveAt = 0.70
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
 		var unknown *toml.StrictMissingError
 		if errors.As(err, &unknown) && len(unknown.Errors) > 0 {
@@ -278,7 +280,14 @@ func decodePolicy(data []byte) (policy, error) {
 		}
 	}
 	var err error
-	p.rubrics, err = compileLocalRubrics([2]float64(cuts), defaultSlot, p.Rules)
+	var topic *topicPolicy
+	if seen["sensitive"] {
+		topic, err = compileTopicPolicy(p.Router.SensitiveAt, p.Router.SensitivePhrases)
+		if err != nil {
+			return p, err
+		}
+	}
+	p.rubrics, err = compileLocalRubrics([2]float64(cuts), defaultSlot, p.Rules, topic)
 	if err != nil {
 		return p, err
 	}

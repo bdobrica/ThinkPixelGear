@@ -108,13 +108,17 @@ func (s *promptSession) verifySettings(want modelSettings) (bool, error) {
 	return true, nil
 }
 
-func (s *promptSession) prepareTurn(prompt string, decision *routeDecision) (turnStartParams, error) {
-	choice := decision.routeChoice
+func (s *promptSession) ensureIdleThread() error {
 	if s.thread.ID == "" && s.threadStartErr == nil {
 		s.thread, s.threadStartErr = s.server.startIdleThread(s.cwd)
 	}
-	if s.threadStartErr != nil {
-		return turnStartParams{}, s.threadStartErr
+	return s.threadStartErr
+}
+
+func (s *promptSession) prepareTurn(prompt string, decision *routeDecision) (turnStartParams, error) {
+	choice := decision.routeChoice
+	if err := s.ensureIdleThread(); err != nil {
+		return turnStartParams{}, err
 	}
 	if s.thread.Provider != choice.provider {
 		return turnStartParams{}, errors.New("the route uses a different provider from the Codex thread")

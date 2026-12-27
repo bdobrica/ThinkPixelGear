@@ -24,7 +24,7 @@ Codex applies its configured provider, sandbox and approval policy. When it asks
 
 ThinkPixelGear holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.
 
-`/sensitive` holds the next prompt. `/privacy on` holds ordinary input until `/privacy off`. Start in that held state with `thinkgear codex --private`, which also skips catalog lookup. Private execution and the sensitive destination are planned.
+Use `/model <slot> [effort]` to pin a slot and `/auto` to restore automatic selection. When the [fourth slot](#when-to-prefer-glm-54) is configured, `/sensitive` selects it for one prompt. `/privacy on` holds input until `/privacy off` while private execution is in development. Start in that held state with `thinkgear codex --private`, which also skips catalog lookup.
 
 Run `go run ./cmd/thinkgear codex --catalog` to see every advertised model and its supported and default reasoning efforts.
 
@@ -130,18 +130,18 @@ Resetting the conversation does not erase files or past provider records. Privat
 
 ## When to prefer GLM-5.4
 
-With `sensitive` enabled, the fourth slot expresses a **per-turn content preference**. Use it for tasks where you prefer a model with fewer content restrictions. You decide which categories qualify. For example, you might prefer GLM-5.4 when a moderation test must preserve quoted language exactly.
+With `sensitive` enabled, the fourth slot expresses a **per-turn topic preference**. For a local trial, add `"sensitive"` to `router.metrics`, set `sensitive_phrases = ["synthetic quotation"]` under `[router]` and add the [topic choices and binding](PLAN.md#sensitive-work). Use a fourth model and effort ladder advertised by your current Codex provider. The local matcher uses whole phrases in the current prompt, ignoring case and whitespace differences.
 
 | Request | Suggested route under that example policy |
 | --- | --- |
-| Add one synthetic quotation to a public moderation fixture | GLM-5.4 with low effort |
-| Investigate why that set of quotations is classified inconsistently | GLM-5.4 with max effort |
+| Fix a typo in the synthetic quotation in the public moderation fixture | Fourth slot with low effort |
+| Investigate why the synthetic quotation is classified inconsistently | Fourth slot with the highest configured effort |
 | Fix a typo in the fixture loader’s help text | Resume normal complexity routing |
 | Document how to set an API key using a placeholder | Normal routing. The word “key” has no effect on model preference |
 
-Use `/sensitive` to request the fourth slot for just the next prompt. Use `/model sensitive` to pin it, and `/auto` to restore automatic selection. Every destination still has its own [provider policies](https://docs.z.ai/api-reference/api-code). The slot gives the model no extra permissions.
+Use `/sensitive` for one prompt, or `/model sensitive [effort]` to pin the slot. Without a pinned effort, the reasoning score maps onto the chosen slot's ladder. `/auto` clears the pin and any one-shot request. Check the maximum topic score and the selection source with `/why`. If an automatic topic match is unavailable, the launcher explains its ordinary fallback. An unavailable explicit choice holds the prompt locally.
 
-Outside private mode, a switch from OpenAI to Z.ai needs a different Codex thread. A fresh thread shares no earlier conversation. An optional fork preserves history and can send it to the other provider. [Choose the history policy](PLAN.md#provider-changes) separately from the model.
+The launcher selects the fourth slot within the active provider. Switching a session from OpenAI to GLM-5.4 on Z.ai requires the planned [provider and history controls](PLAN.md#provider-changes). Every destination applies its own provider policies and the host's approval and sandbox settings.
 
 ## Choose how much to automate
 

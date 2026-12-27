@@ -16,6 +16,8 @@ go run ./cmd/thinkgear codex
 
 `thinkgear codex` lists the models advertised by the installed Codex App Server, with each model's supported and default reasoning efforts. It exits after reading the catalog, before creating a thread or submitting a turn.
 
+The first launch creates the user policy from the bundled defaults. Use `thinkgear config init` to do that offline, or `thinkgear config path` to print its location. Both accept an override such as `thinkgear --config /path/to/thinkgear.toml config init`. Initialization preserves an existing policy.
+
 ## Install
 
 The release instructions will replace `$THINKGEAR_INSTALL_URL` with the published HTTPS address. The installer is still planned.

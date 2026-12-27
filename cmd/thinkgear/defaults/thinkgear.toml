@@ -1,0 +1,79 @@
+schema_version = 1
+
+[router]
+metrics = ["complexity", "reasoning"]
+decision_provider = "local"
+default_slot = "medium"
+complexity_cuts = [0.33, 0.66]
+decision_timeout_ms = 1000
+
+[inspection]
+history_turns = 100
+
+[sharing]
+protected_paths = ["**/.env*", "**/secrets/**", "**/*.pem"]
+
+[escalation]
+failed_attempts = 2
+minimum_complexity = 0.75
+minimum_reasoning = 0.80
+active_hours = 6
+
+[switching]
+minimum_cached_tokens = 16000
+downgrade_margin = 0.15
+cross_provider_history = "fresh"
+
+[models.low]
+provider = "openai"
+id = "gpt-6-luna"
+reasoning_levels = ["low", "medium", "high"]
+default_reasoning = "medium"
+
+[models.medium]
+provider = "openai"
+id = "gpt-6.2-sol"
+reasoning_levels = ["low", "medium", "high"]
+default_reasoning = "medium"
+
+[models.high]
+provider = "openai"
+id = "gpt-6.2-astra"
+reasoning_levels = ["low", "medium", "high"]
+default_reasoning = "medium"
+
+[[rules]]
+id = "scope"
+evaluator = "configured"
+inputs = ["prompt_summary", "repo_profile", "task_state"]
+question = "What kind of change or investigation is required?"
+weight = 1.0
+[rules.choices]
+one_known_edit = [0.10, 0.20]
+specified_implementation = [0.50, 0.60]
+open_investigation = [0.95, 0.90]
+unclear = [0.50, 0.50]
+
+[[rules]]
+id = "followup"
+evaluator = "configured"
+when = "task.same_task && task.has_prior_turn"
+inputs = ["prompt_summary", "repo_profile", "task_state"]
+question = "Is the next step a known fix or an investigation?"
+weight = 2.0
+[rules.choices]
+known_fix = [0.10, 0.20]
+investigation = [0.95, 0.90]
+unclear = [0.50, 0.50]
+
+[[rules]]
+id = "bootstrap"
+evaluator = "configured"
+needs = ["scope"]
+when = "repo.is_new && scope.choice != 'one_known_edit'"
+inputs = ["prompt_summary", "specification_summary"]
+question = "Does the available plan settle the design and name the next testable change?"
+weight = 2.0
+[rules.choices]
+actionable = [0.50, 0.60]
+design_missing = [0.95, 0.90]

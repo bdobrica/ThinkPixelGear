@@ -17,33 +17,70 @@ func main() {
 }
 
 func run(args []string, out, errOut io.Writer) int {
-	const usage = "Usage: thinkgear codex\nList the installed Codex App Server's models and reasoning efforts.\n"
+	const usage = `Usage: thinkgear [--config FILE] codex
+       thinkgear [--config FILE] config init|path
+
+codex       List the installed Codex App Server's models and reasoning efforts.
+config init Create the default user policy if it is absent.
+config path Print the user policy path.
+`
+	var explicitPath string
+	if len(args) > 0 && args[0] == "--config" {
+		if len(args) < 3 || args[1] == "" {
+			fmt.Fprint(errOut, usage)
+			return 2
+		}
+		explicitPath, args = args[1], args[2:]
+	}
+
 	help := []string{"-h", "--help", "help"}
+	var command string
 	switch {
 	case len(args) == 0,
 		len(args) == 1 && slices.Contains(help, args[0]),
-		len(args) == 2 && args[0] == "codex" && slices.Contains(help, args[1]):
+		len(args) == 2 && (args[0] == "codex" || args[0] == "config") && slices.Contains(help, args[1]):
 		fmt.Fprint(out, usage)
 		return 0
-	case len(args) != 1 || args[0] != "codex":
+	case slices.Equal(args, []string{"config", "path"}):
+		command = "config path"
+	case slices.Equal(args, []string{"config", "init"}):
+		command = "config init"
+	case slices.Equal(args, []string{"codex"}):
+		command = "codex"
+	default:
 		fmt.Fprint(errOut, usage)
 		return 2
 	}
 
+	path, err := configPath(explicitPath)
+	if err == nil && command != "config path" {
+		_, err = initializePolicy(path)
+	}
+	if err == nil {
+		if command == "codex" {
+			err = listCodex(out)
+		} else {
+			_, err = fmt.Fprintln(out, path)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "thinkgear %s: %v\n", command, err)
+		return 1
+	}
+	return 0
+}
+
+func listCodex(out io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	models, err := codexCatalog(ctx)
-	if err == nil {
-		err = printCatalog(out, models)
-	}
 	if err != nil {
-		fmt.Fprintf(errOut, "thinkgear codex: %v\n", err)
-		return 1
+		return err
 	}
-	return 0
+	return printCatalog(out, models)
 }
 
 func printCatalog(out io.Writer, models []catalogModel) error {

@@ -99,16 +99,19 @@ func launchAppServer(ctx context.Context, cancel context.CancelFunc, cmd *exec.C
 }
 
 type appServer struct {
-	input          *json.Encoder
-	output         *bufio.Scanner
-	nextID         int
-	cancel         context.CancelFunc
-	close          func()
-	closeChecked   func() error
-	messages       <-chan rpcRead
-	stopReading    chan struct{}
-	lateInterrupts map[string]bool
+	input        *json.Encoder
+	output       *bufio.Scanner
+	nextID       int
+	cancel       context.CancelFunc
+	close        func()
+	closeChecked func() error
+	messages     <-chan rpcRead
+	stopReading  chan struct{}
+	lateReplies  map[string]bool
+	replyTimeout time.Duration
 }
+
+var errRPCReplyTimeout = errors.New("timed out waiting for an App Server reply")
 
 type rpcMessage struct {
 	ID     json.RawMessage `json:"id"`
@@ -142,7 +145,7 @@ func methodUnavailable(err error) bool {
 }
 
 func newAppServer(from io.Reader, to io.Writer) *appServer {
-	server := &appServer{input: json.NewEncoder(to), output: bufio.NewScanner(from)}
+	server := &appServer{input: json.NewEncoder(to), output: bufio.NewScanner(from), replyTimeout: 30 * time.Second}
 	server.output.Buffer(make([]byte, 4096), 4<<20)
 	return server
 }
@@ -204,19 +207,32 @@ func (s *appServer) providerCatalog(provider string) ([]catalogModel, error) {
 
 func (s *appServer) call(method string, params, result any) error {
 	if s.cancel != nil {
-		timer := time.AfterFunc(30*time.Second, s.cancel)
+		timer := time.AfterFunc(s.replyTimeout, s.cancel)
 		defer timer.Stop()
 	}
 	id, err := s.send(method, params)
 	if err != nil {
 		return err
 	}
+	return s.awaitReply(method, id, result, nil)
+}
+
+func (s *appServer) awaitReply(method, id string, result any, deadline <-chan time.Time) error {
 	for {
 		var read rpcRead
 		if s.messages == nil {
 			read = s.scanMessage()
 		} else {
-			read = receiveMessage(s.messages)
+			select {
+			case <-deadline:
+				s.expectLateReply(id)
+				return fmt.Errorf("%s: %w", method, errRPCReplyTimeout)
+			case frame, ok := <-s.messages:
+				if !ok {
+					return fmt.Errorf("read %s: App Server closed the connection", method)
+				}
+				read = frame
+			}
 		}
 		if read.err != nil {
 			return fmt.Errorf("read %s: %w", method, read.err)
@@ -230,7 +246,7 @@ func (s *appServer) call(method string, params, result any) error {
 			}
 			continue
 		}
-		if s.discardLateInterrupt(reply.ID) {
+		if s.discardLateReply(reply.ID) {
 			continue
 		}
 		if string(reply.ID) != id {
@@ -251,7 +267,7 @@ func (s *appServer) send(method string, params any) (string, error) {
 
 func (s *appServer) write(message any) error {
 	if s.cancel != nil {
-		timer := time.AfterFunc(30*time.Second, s.cancel)
+		timer := time.AfterFunc(s.replyTimeout, s.cancel)
 		defer timer.Stop()
 	}
 	return s.input.Encode(message)
@@ -277,11 +293,18 @@ func (m rpcMessage) decodeResult(method string, result any) error {
 	return nil
 }
 
-func (s *appServer) discardLateInterrupt(id json.RawMessage) bool {
-	if !s.lateInterrupts[string(id)] {
+func (s *appServer) expectLateReply(id string) {
+	if s.lateReplies == nil {
+		s.lateReplies = make(map[string]bool)
+	}
+	s.lateReplies[id] = true
+}
+
+func (s *appServer) discardLateReply(id json.RawMessage) bool {
+	if !s.lateReplies[string(id)] {
 		return false
 	}
-	delete(s.lateInterrupts, string(id))
+	delete(s.lateReplies, string(id))
 	return true
 }
 
@@ -317,11 +340,4 @@ func (s *appServer) startReading() {
 			}
 		}
 	}()
-}
-
-func receiveMessage(messages <-chan rpcRead) rpcRead {
-	if read, ok := <-messages; ok {
-		return read
-	}
-	return rpcRead{err: errors.New("App Server closed the connection")}
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCodexSessionSubmitsOncePerTurn(t *testing.T) {
@@ -265,5 +266,40 @@ func TestTurnDisconnectDoesNotReplay(t *testing.T) {
 	}
 	if strings.Count(sent.String(), `"method":"turn/start"`) != 1 || lines.read().text != "queued next prompt" {
 		t.Fatalf("unexpected admission after disconnect: %s", &sent)
+	}
+}
+
+func TestMissingTurnStartReplyEndsSessionWithoutReplay(t *testing.T) {
+	const prompt = "  Fix a typo in README.md.  "
+	var sent, out bytes.Buffer
+	replies := make(chan rpcRead, 2)
+	server := newAppServer(nil, testOutputFunc(func(data []byte) (int, error) {
+		var request rpcMessage
+		if err := json.Unmarshal(data, &request); err != nil {
+			t.Fatal(err)
+		}
+		switch request.Method {
+		case "thread/start":
+			postRPC(t, replies, fixtureThread(1, "gpt-6-luna", "low", "idle"))
+		case "turn/start":
+			// The host accepted the input and finished, but the reply
+			// binding the request ID to this turn was lost.
+			postRPC(t, replies, `{"method":"turn/started","params":{"threadId":"fixture-thread","turn":{"id":"fixture-turn"}}}`)
+			postRPC(t, replies, `{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"id":"fixture-turn","status":"completed"}}}`)
+		}
+		return sent.Write(data)
+	}))
+	server.messages = replies
+	server.replyTimeout = 20 * time.Millisecond
+	s := dispatchTestSession(t, server)
+	s.singleRequest = true
+	err := s.run(bufio.NewScanner(strings.NewReader(prompt+"\n/auto\nKeep going.\n")), &out)
+	if err == nil || !strings.Contains(err.Error(), "Codex delivery unknown: timed out waiting for turn/start") ||
+		s.lastDecision.id != 1 || s.lastDecision.turn.ID != "" || s.task.hasPriorTurn {
+		t.Fatalf("unexpected delivery result: %v\n%s", err, s.lastDecision.explain())
+	}
+	calls := providerTestCalls(t, &sent, "thread/start", "turn/start")
+	if input := calls[1]["input"].([]any); len(input) != 1 || input[0].(map[string]any)["text"] != prompt {
+		t.Fatalf("original input changed: %s", &sent)
 	}
 }

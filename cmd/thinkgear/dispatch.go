@@ -4,17 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 type codexThread struct {
-	ID           string          `json:"id"`
-	Provider     string          `json:"modelProvider"`
-	CWD          string          `json:"cwd"`
-	Parent       string          `json:"forkedFromId"`
-	Ephemeral    *bool           `json:"ephemeral"`
-	Environments json.RawMessage `json:"environments"`
-	lastTurnID   string
-	Status       struct {
+	ID            string          `json:"id"`
+	Provider      string          `json:"modelProvider"`
+	CWD           string          `json:"cwd"`
+	Parent        string          `json:"forkedFromId"`
+	Ephemeral     *bool           `json:"ephemeral"`
+	Environments  json.RawMessage `json:"environments"`
+	Collaboration json.RawMessage `json:"collaborationMode"`
+	lastTurnID    string
+	Status        struct {
 		Type string `json:"type"`
 	} `json:"status"`
 }
@@ -25,10 +27,24 @@ func (s *appServer) openThread(method string, params map[string]any) (openedThre
 		return openedThread{}, err
 	}
 	thread := result.Thread
+	if err := checkCollaborationMode(result.Collaboration, thread.Collaboration); err != nil {
+		return openedThread{}, err
+	}
 	if !validBindingValue(thread.ID) || !validBindingValue(thread.Provider) || thread.Status.Type != "idle" {
 		return openedThread{}, errors.New(method + ": Codex did not return an idle thread with a provider")
 	}
 	return result, nil
+}
+
+// The stdio launcher owns its threads and never sends presets. If the
+// host reports one, its instructions may apply even when the pair matches.
+func checkCollaborationMode(modes ...json.RawMessage) error {
+	for _, mode := range modes {
+		if len(mode) != 0 && string(mode) != "null" {
+			return errors.New("Codex reported a conflicting collaboration preset")
+		}
+	}
+	return nil
 }
 
 type textInput struct {
@@ -49,7 +65,8 @@ type modelSettings struct {
 
 func (s *appServer) readIdleSettings(expected codexThread) (modelSettings, error) {
 	var result struct {
-		Thread struct {
+		Collaboration json.RawMessage `json:"collaborationMode"`
+		Thread        struct {
 			codexThread
 			Model  json.RawMessage `json:"model"`
 			Effort json.RawMessage `json:"reasoningEffort"`
@@ -63,6 +80,9 @@ func (s *appServer) readIdleSettings(expected codexThread) (modelSettings, error
 		return modelSettings{}, err
 	}
 	thread := result.Thread
+	if err := checkCollaborationMode(result.Collaboration, thread.Collaboration); err != nil {
+		return modelSettings{}, err
+	}
 	if thread.ID != expected.ID || thread.Provider != expected.Provider {
 		return modelSettings{}, errors.New("settings readback identified a different thread or provider")
 	}
@@ -81,38 +101,55 @@ func (s *appServer) readIdleSettings(expected codexThread) (modelSettings, error
 	return current, nil
 }
 
-func (s *promptSession) verifySettings(thread codexThread, want modelSettings) (bool, error) {
+func (s *promptSession) verifySettings(thread codexThread, want modelSettings) (string, error) {
 	current, err := s.server.readIdleSettings(thread)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if current == want {
-		return false, nil
+		return "already matched", nil
 	}
 	const updateMethod = "thread/settings/update"
 	if s.settingsUpdateUnavailable {
-		return false, errors.New("Codex does not support " + updateMethod)
+		return "", errors.New("Codex does not support " + updateMethod)
 	}
 	params := map[string]string{"threadId": thread.ID, "effort": want.effort}
 	if current.model != want.model {
 		params["model"] = want.model
 	}
+	s.server.startReading()
+	id, err := s.server.send(updateMethod, params)
+	if err != nil {
+		return "", err
+	}
+	// A missing update reply does not mean the settings were unchanged.
+	// Leave the connection open for readback and ignore a late reply by ID.
+	timer := time.NewTimer(s.server.replyTimeout)
 	var result struct{}
-	if err := s.server.call(updateMethod, params, &result); err != nil {
-		if methodUnavailable(err) {
+	updateErr := s.server.awaitReply(updateMethod, id, &result, timer.C)
+	timer.Stop()
+	replyLost := errors.Is(updateErr, errRPCReplyTimeout)
+	if updateErr != nil && !replyLost {
+		if methodUnavailable(updateErr) {
 			s.settingsUpdateUnavailable = true
-			return false, errors.New("Codex does not support " + updateMethod)
+			return "", errors.New("Codex does not support " + updateMethod)
 		}
-		return false, err
+		return "", updateErr
 	}
 	configured, err := s.server.readIdleSettings(thread)
+	if err == nil && configured != want {
+		err = errors.New("Codex settings readback did not match the requested model and effort")
+	}
 	if err != nil {
-		return false, err
+		if replyLost {
+			return "", fmt.Errorf("Codex settings update reply timed out and readback failed: %w", err)
+		}
+		return "", err
 	}
-	if configured != want {
-		return false, errors.New("Codex settings readback did not match the requested model and effort")
+	if replyLost {
+		return "verified by readback after the update reply timed out", nil
 	}
-	return true, nil
+	return "updated and verified", nil
 }
 
 func (s *promptSession) ensureIdleThread() error {
@@ -149,13 +186,13 @@ func (s *promptSession) prepareTurn(prompt string, decision *routeDecision) (tur
 	}
 	if !s.singleRequest {
 		want := modelSettings{model: choice.model, effort: choice.effort}
-		changed, err := s.verifySettings(thread, want)
+		status, err := s.verifySettings(thread, want)
 		if err != nil {
 			decision.providerChange = ""
 			return turnStartParams{}, err
 		}
 		decision.configured = want
-		decision.settingsChanged = changed
+		decision.settingsStatus = status
 	}
 	if thread.ID != s.thread.ID {
 		s.activateBranch(thread)
@@ -172,9 +209,5 @@ func (s *promptSession) dispatchSettings(decision routeDecision) string {
 	if s.singleRequest {
 		return fmt.Sprintf("Single-request mode · thread %s. No separate settings acknowledgment.", s.thread.ID)
 	}
-	status := "already matched"
-	if decision.settingsChanged {
-		status = "updated and verified"
-	}
-	return fmt.Sprintf("Codex settings %s · thread %s.", status, s.thread.ID)
+	return fmt.Sprintf("Codex settings %s · thread %s.", decision.settingsStatus, s.thread.ID)
 }

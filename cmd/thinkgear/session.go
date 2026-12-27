@@ -239,10 +239,17 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 }
 
 func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {
-	defer func() { s.historyGrant = historyGrant{} }()
 	if s.privateConversation != nil {
 		return s.submitPrivatePrompt(input, lines, out)
 	}
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	return s.submitOrdinaryPrompt(input, lines, out, interrupt)
+}
+
+func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, out io.Writer, interrupt <-chan os.Signal) error {
+	defer func() { s.historyGrant = historyGrant{} }()
 	if !s.privateRequested && s.privateLock != "" {
 		if locked, err := privateLockPresent(s.privateLock); locked {
 			s.enterPrivacyHold()
@@ -286,10 +293,6 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	if err := s.setupOrdinary(current); err != nil {
 		return err
 	}
-	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt)
-	defer signal.Stop(interrupt)
-
 	note := s.pendingSummary
 	s.pendingSummary = ""
 	recommendation, nextTask, err := s.evaluatePrompt(current, input, out, note == "")
@@ -318,7 +321,23 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 		return err
 	}
 	previous := s.thread
+	submitted := false
+	defer func() {
+		if !submitted {
+			decision.providerChange = ""
+			if previous.ID != "" && s.thread.ID != previous.ID {
+				s.thread = previous
+			}
+		}
+	}()
 	params, err := s.prepareTurn(input, decision)
+	select {
+	case <-interrupt:
+		decision.dispatch = errTurnCanceledBeforeSend.Error()
+		_, err := fmt.Fprintln(out, decision.dispatch)
+		return err
+	default:
+	}
 	if err != nil {
 		decision.dispatch = "Held locally. " + err.Error() + "."
 		_, err := fmt.Fprintln(out, decision.dispatch)
@@ -337,22 +356,19 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 		var proceed bool
 		note, proceed, err = s.reviewPrivateSummary(note, decision, lines, out, interrupt)
 		if err != nil || !proceed {
-			decision.dispatch = "Canceled before submission."
+			decision.dispatch = errTurnCanceledBeforeSend.Error()
 			return err
 		}
 	}
-	select {
-	case <-interrupt:
-		if previous.ID != "" && s.thread.ID != previous.ID {
-			s.thread = previous
-		}
-		decision.dispatch = "Canceled before submission."
+	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber, turnOptions{approvedNote: note})
+	if errors.Is(err, errTurnCanceledBeforeSend) {
+		decision.dispatch = errTurnCanceledBeforeSend.Error()
 		_, err := fmt.Fprintln(out, decision.dispatch)
 		return err
-	default:
 	}
-	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber, turnOptions{approvedNote: note})
+	submitted = true
 	if err != nil {
+		decision.dispatch = err.Error()
 		return err
 	}
 	s.thread.lastTurnID = decision.turn.ID
@@ -513,17 +529,16 @@ func (s *promptSession) runPrivateTurn(input string, lines *promptInput, out io.
 	if err != nil || settings != conversation.settings {
 		return hostTurn{}, errors.New("could not verify the private model and effort")
 	}
-	select {
-	case <-interrupt:
-		return hostTurn{Status: "interrupted"}, nil
-	default:
-	}
 	params := turnStartParams{
 		ThreadID: conversation.thread.ID, Model: settings.model, Effort: settings.effort,
 		Input: [1]textInput{{Type: "text", Text: input}},
 	}
 	var approvals int
-	return conversation.server.runTurn(params, lines, out, interrupt, &approvals, turnOptions{private: true, onMessage: onMessage})
+	turn, err := conversation.server.runTurn(params, lines, out, interrupt, &approvals, turnOptions{private: true, onMessage: onMessage})
+	if errors.Is(err, errTurnCanceledBeforeSend) {
+		return hostTurn{Status: "interrupted"}, nil
+	}
+	return turn, err
 }
 
 func (s *promptSession) holdAfterPrivateFailure(out io.Writer) error {

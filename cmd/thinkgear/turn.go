@@ -11,7 +11,7 @@ import (
 	"unicode"
 )
 
-const turnReplyTimeout = 30 * time.Second
+var errTurnCanceledBeforeSend = errors.New("Canceled before submission.")
 
 type hostTurn struct {
 	ID      string `json:"id"`
@@ -82,6 +82,11 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 			Input []textInput `json:"input"`
 		}{params, []textInput{params.Input[0], {Type: "text", Text: "Reviewed private-session summary:\n" + opts.approvedNote}}}
 	}
+	select {
+	case <-interrupt:
+		return hostTurn{}, errTurnCanceledBeforeSend
+	default:
+	}
 	requestID, err := s.send("turn/start", wire)
 	if err != nil {
 		return hostTurn{}, fmt.Errorf("Codex delivery unknown: %w", err)
@@ -105,7 +110,7 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 }
 
 func (t *liveTurn) waitForStart(requestID string, interrupt <-chan os.Signal) ([]rpcMessage, error) {
-	timer := time.NewTimer(turnReplyTimeout)
+	timer := time.NewTimer(t.server.replyTimeout)
 	defer timer.Stop()
 	var queued []rpcMessage
 	var queuedBytes int
@@ -137,7 +142,7 @@ func (t *liveTurn) waitForStart(requestID string, interrupt <-chan os.Signal) ([
 				}
 				continue
 			}
-			if t.server.discardLateInterrupt(msg.ID) {
+			if t.server.discardLateReply(msg.ID) {
 				continue
 			}
 			if string(msg.ID) != requestID {
@@ -180,7 +185,7 @@ func (t *liveTurn) waitForCompletion(queued []rpcMessage, in *promptInput, inter
 			if err := t.requestInterrupt(); err != nil {
 				return "", err
 			}
-			cancelTimer = time.NewTimer(turnReplyTimeout)
+			cancelTimer = time.NewTimer(t.server.replyTimeout)
 			cancelDeadline = cancelTimer.C
 		}
 		var approvalInput <-chan promptLine
@@ -219,7 +224,7 @@ func (t *liveTurn) requestInterrupt() error {
 
 func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 	if msg.Method == "" {
-		if t.server.discardLateInterrupt(msg.ID) {
+		if t.server.discardLateReply(msg.ID) {
 			return "", nil
 		}
 		if t.interruptID == "" || string(msg.ID) != t.interruptID {
@@ -253,10 +258,7 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 			switch event.Turn.Status {
 			case "completed", "failed", "interrupted":
 				if t.interruptID != "" {
-					if t.server.lateInterrupts == nil {
-						t.server.lateInterrupts = make(map[string]bool)
-					}
-					t.server.lateInterrupts[t.interruptID] = true
+					t.server.expectLateReply(t.interruptID)
 				}
 				return event.Turn.Status, t.breakLine()
 			}

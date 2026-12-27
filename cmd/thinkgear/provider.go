@@ -10,10 +10,11 @@ import (
 )
 
 type openedThread struct {
-	Thread   codexThread
-	Model    string `json:"model"`
-	Provider string `json:"modelProvider"`
-	Effort   string `json:"reasoningEffort"`
+	Thread        codexThread
+	Model         string          `json:"model"`
+	Provider      string          `json:"modelProvider"`
+	Effort        string          `json:"reasoningEffort"`
+	Collaboration json.RawMessage `json:"collaborationMode"`
 	threadAccess
 }
 

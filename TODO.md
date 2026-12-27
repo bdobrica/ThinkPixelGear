@@ -84,7 +84,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 ### Optional features check
 
 - [x] **GEAR-015** Verified all four optional-metric configurations with `go test ./cmd/thinkgear -run '^TestOptionalMetricsMatrix$'`. The Codex and Jev fixtures check exact input, effort readback, history authorization, one decision per prompt, and zero classifier calls in private mode. With both metrics enabled, live Codex routed the public moderation fixture to Z.ai GLM-5.4 at low effort. The same fixture completed on offline Qwen3, and an API-key placeholder used the ordinary route. The marker trial verified clean reset, one approved summary delivery, and a declined summary that left only the new prompt in the ordinary request.
-- [ ] **GEAR-016** Close concrete gaps from that run, starting with conflicting presets, lost acknowledgments and cancellation between update and send. Recheck pins, `/auto` and a disabled metric with an active privacy lock. Demonstrate that uncertain delivery never causes an automatic duplicate.
+- [x] **GEAR-016** Hold on a reported collaboration preset, verify idle settings after a lost update reply, and keep a canceled prompt local before send. A fault-injected Codex CLI 0.180.0 trial with a loopback provider verified one exact submission after settings readback, none for the canceled prompt or preset conflict, and no replay after a lost turn acknowledgment. Tests rechecked pins, `/auto`, and disabling the privacy metric while the checkout lock was active.
 
 ## Adapt across sessions
 

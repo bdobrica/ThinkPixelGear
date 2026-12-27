@@ -137,7 +137,9 @@ func TestInterruptedPrivacyExitStaysLockedOnRestart(t *testing.T) {
 	}
 	t.Chdir(repo)
 	policyPath := filepath.Join(dir, "thinkgear.toml")
-	if err := os.WriteFile(policyPath, defaultPolicy, 0600); err != nil {
+	enabled := strings.Replace(string(defaultPolicy), `metrics = ["complexity", "reasoning"]`,
+		`metrics = ["complexity", "reasoning", "privacy"]`, 1)
+	if err := os.WriteFile(policyPath, []byte(enabled), 0600); err != nil {
 		t.Fatal(err)
 	}
 	d, err := newDisclosureCheck(repo, nil)
@@ -167,21 +169,23 @@ func TestInterruptedPrivacyExitStaysLockedOnRestart(t *testing.T) {
 	s.releasePrivacyGuard()
 
 	var out bytes.Buffer
-	run := func(input string) {
+	run := func(input io.Reader) {
 		t.Helper()
-		if err := runCommand("codex", policyPath, strings.NewReader(input), &out, io.Discard); err != nil {
+		if err := runCommand("codex", policyPath, input, &out, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 	}
-	run("/auto\nKeep this recovery marker private.\n/why\n/exit\n")
+	run(io.MultiReader(strings.NewReader("/model low high\n"),
+		inputAfterPolicyEdit(policyPath, string(defaultPolicy), "/auto\n/model sensitive\nKeep this recovery marker private.\n/why\n/exit\n")))
 	if !strings.Contains(out.String(), "No routing decision yet.") ||
+		strings.Count(out.String(), "thinkgear> Held locally.") != 4 ||
 		strings.Contains(out.String(), "recovery marker") || strings.Contains(out.String(), "unsent draft marker") {
 		t.Fatal(out.String())
 	}
 	if active, err := privateLockPresent(lock); err != nil || !active {
 		t.Fatalf("restart lock = %t, %v", active, err)
 	}
-	run("/privacy off\n/exit\n")
+	run(strings.NewReader("/privacy off\n/exit\n"))
 	if active, err := privateLockPresent(lock); err != nil || active {
 		t.Fatalf("explicit reset lock = %t, %v", active, err)
 	}

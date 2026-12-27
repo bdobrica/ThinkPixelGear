@@ -59,7 +59,7 @@ type routeDecision struct {
 	providerChange  string
 	dispatch        string
 	configured      modelSettings
-	settingsChanged bool
+	settingsStatus  string
 	turn            hostTurn
 	classifierCalls int
 	classifierTime  time.Duration

@@ -20,6 +20,8 @@ Type a prompt to see its decision ID, selected slot, model, effort and decisive 
 
 The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. In the default strict mode, ThinkPixelGear reads the settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Run `thinkgear codex --single-request` to send the model and effort with the original input in one request. That mode has no separate settings acknowledgment.
 
+If the settings update reply times out, strict mode uses a fresh readback of the same idle thread. It sends the prompt only if the requested pair is verified. ThinkPixelGear sends turns through its own stdio session and holds prompts if Codex reports a collaboration preset. A cancellation received before submission keeps the prompt local. The next prompt gets a fresh decision and settings check. If the launcher loses the turn acknowledgment after submission, it ends the session with delivery unknown and never replays the prompt.
+
 Codex applies its configured provider, sandbox and approval policy. When it asks for approval, review the displayed action and enter the numbered `/approve` or `/decline` command. The launcher offers one-time decisions and turn-scoped permission grants. It declines requests it cannot present for review. During a turn, press Ctrl+C to cancel. You can also enter `/cancel` at an approval prompt. The input prompt returns when Codex reports that the turn finished.
 
 ThinkPixelGear holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.

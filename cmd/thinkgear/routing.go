@@ -52,6 +52,7 @@ type routeDecision struct {
 	effortIndex     int
 	effortCount     int
 	effortPinned    bool
+	providerChange  string
 	dispatch        string
 	configured      modelSettings
 	settingsChanged bool

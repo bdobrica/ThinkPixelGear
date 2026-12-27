@@ -171,6 +171,7 @@ func writeInitialPolicy(path string) error {
 func decodePolicy(data []byte) (policy, error) {
 	var p policy
 	p.Router.SensitiveAt = 0.70
+	p.Switching.CrossProviderHistory = "fresh"
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
 		var unknown *toml.StrictMissingError
 		if errors.As(err, &unknown) && len(unknown.Errors) > 0 {
@@ -187,6 +188,9 @@ func decodePolicy(data []byte) (policy, error) {
 	}
 	if p.SchemaVersion != 1 {
 		return p, errors.New("schema_version must be 1")
+	}
+	if !slices.Contains([]string{"fresh", "fork"}, p.Switching.CrossProviderHistory) {
+		return p, errors.New("switching.cross_provider_history must be fresh or fork")
 	}
 	if p.Router.Metrics == nil {
 		p.Router.Metrics = []string{"complexity", "reasoning"}

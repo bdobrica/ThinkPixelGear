@@ -7,24 +7,28 @@ import (
 )
 
 type codexThread struct {
-	ID       string `json:"id"`
-	Provider string `json:"modelProvider"`
-	Status   struct {
+	ID           string          `json:"id"`
+	Provider     string          `json:"modelProvider"`
+	CWD          string          `json:"cwd"`
+	Parent       string          `json:"forkedFromId"`
+	Ephemeral    *bool           `json:"ephemeral"`
+	Environments json.RawMessage `json:"environments"`
+	lastTurnID   string
+	Status       struct {
 		Type string `json:"type"`
 	} `json:"status"`
 }
 
-func (s *appServer) startIdleThread(cwd string) (codexThread, error) {
-	var result struct{ Thread codexThread }
-	params := map[string]any{"cwd": cwd, "ephemeral": true}
-	if err := s.call("thread/start", params, &result); err != nil {
-		return codexThread{}, err
+func (s *appServer) openThread(method string, params map[string]any) (openedThread, error) {
+	var result openedThread
+	if err := s.call(method, params, &result); err != nil {
+		return openedThread{}, err
 	}
 	thread := result.Thread
 	if !validBindingValue(thread.ID) || !validBindingValue(thread.Provider) || thread.Status.Type != "idle" {
-		return codexThread{}, errors.New("thread/start: Codex did not return an idle thread with a provider")
+		return openedThread{}, errors.New(method + ": Codex did not return an idle thread with a provider")
 	}
-	return thread, nil
+	return result, nil
 }
 
 type textInput struct {
@@ -65,6 +69,9 @@ func (s *appServer) readIdleSettings(expected codexThread) (modelSettings, error
 	if thread.Status.Type != "idle" {
 		return modelSettings{}, errors.New("settings readback did not confirm an idle thread")
 	}
+	if expected.CWD != "" && !thread.sameBranch(expected) {
+		return modelSettings{}, errors.New("settings readback did not confirm the expected checkout and branch")
+	}
 	// Explicit null means unset. A missing field means we cannot verify it
 	// on this host even if an update succeeds.
 	var current modelSettings
@@ -74,8 +81,8 @@ func (s *appServer) readIdleSettings(expected codexThread) (modelSettings, error
 	return current, nil
 }
 
-func (s *promptSession) verifySettings(want modelSettings) (bool, error) {
-	current, err := s.server.readIdleSettings(s.thread)
+func (s *promptSession) verifySettings(thread codexThread, want modelSettings) (bool, error) {
+	current, err := s.server.readIdleSettings(thread)
 	if err != nil {
 		return false, err
 	}
@@ -86,7 +93,7 @@ func (s *promptSession) verifySettings(want modelSettings) (bool, error) {
 	if s.settingsUpdateUnavailable {
 		return false, errors.New("Codex does not support " + updateMethod)
 	}
-	params := map[string]string{"threadId": s.thread.ID, "effort": want.effort}
+	params := map[string]string{"threadId": thread.ID, "effort": want.effort}
 	if current.model != want.model {
 		params["model"] = want.model
 	}
@@ -98,7 +105,7 @@ func (s *promptSession) verifySettings(want modelSettings) (bool, error) {
 		}
 		return false, err
 	}
-	configured, err := s.server.readIdleSettings(s.thread)
+	configured, err := s.server.readIdleSettings(thread)
 	if err != nil {
 		return false, err
 	}
@@ -110,7 +117,19 @@ func (s *promptSession) verifySettings(want modelSettings) (bool, error) {
 
 func (s *promptSession) ensureIdleThread() error {
 	if s.thread.ID == "" && s.threadStartErr == nil {
-		s.thread, s.threadStartErr = s.server.startIdleThread(s.cwd)
+		p := s.currentPolicy
+		switching := !s.singleRequest && p.rubrics.topic != nil && validateBinding(p.Models.Sensitive) == nil
+		save := switching && p.Switching.CrossProviderHistory == "fork"
+		params := map[string]any{"cwd": s.cwd, "ephemeral": !save}
+		if switching {
+			params["config"] = map[string]any{"memories": separateThreadMemory()}
+		}
+		started, err := s.server.openThread("thread/start", params)
+		s.threadStartErr = err
+		if err == nil {
+			s.thread, s.originalAccess = started.Thread, started.threadAccess
+			s.originalProvider = s.thread.Provider
+		}
 	}
 	return s.threadStartErr
 }
@@ -120,20 +139,29 @@ func (s *promptSession) prepareTurn(prompt string, decision *routeDecision) (tur
 	if err := s.ensureIdleThread(); err != nil {
 		return turnStartParams{}, err
 	}
-	if s.thread.Provider != choice.provider {
-		return turnStartParams{}, errors.New("the route uses a different provider from the Codex thread")
+	thread := s.thread
+	if thread.Provider != choice.provider {
+		var err error
+		thread, err = s.switchProvider(prompt, decision)
+		if err != nil {
+			return turnStartParams{}, err
+		}
 	}
 	if !s.singleRequest {
 		want := modelSettings{model: choice.model, effort: choice.effort}
-		changed, err := s.verifySettings(want)
+		changed, err := s.verifySettings(thread, want)
 		if err != nil {
+			decision.providerChange = ""
 			return turnStartParams{}, err
 		}
 		decision.configured = want
 		decision.settingsChanged = changed
 	}
+	if thread.ID != s.thread.ID {
+		s.activateBranch(thread)
+	}
 	return turnStartParams{
-		ThreadID: s.thread.ID,
+		ThreadID: thread.ID,
 		Model:    choice.model,
 		Effort:   choice.effort,
 		Input:    [1]textInput{{Type: "text", Text: prompt}},

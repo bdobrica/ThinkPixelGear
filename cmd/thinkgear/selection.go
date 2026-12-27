@@ -28,10 +28,6 @@ func (s *promptSession) selectRoute(d *routeDecision, sensitive modelBinding, pi
 	}
 
 	binding, reason := s.resolveSensitive(sensitive, pin.effort)
-	// If startup fails, prepareTurn reports the cached error without retrying.
-	if reason == "" && s.ensureIdleThread() == nil && s.thread.Provider != binding.Provider {
-		reason = "The configured model requires a different Codex provider."
-	}
 	if reason != "" {
 		reason = sensitiveHold + " " + reason
 		if automatic {
@@ -58,7 +54,17 @@ func (s *promptSession) resolveSensitive(binding modelBinding, explicitEffort st
 	if validateBinding(binding) != nil {
 		return modelBinding{}, "Configure models.sensitive with a provider, model ID and supported effort names."
 	}
-	model := s.catalogModel(binding.ID)
+	if err := s.ensureIdleThread(); err != nil {
+		return modelBinding{}, err.Error() + "."
+	}
+	if s.singleRequest && binding.Provider != s.thread.Provider {
+		return modelBinding{}, "Provider switching requires strict Codex settings readback."
+	}
+	catalog, err := s.catalogForProvider(binding.Provider)
+	if err != nil {
+		return modelBinding{}, err.Error() + "."
+	}
+	model := findCatalogModel(catalog, binding.ID)
 	if model.ID == "" {
 		return modelBinding{}, "Codex did not advertise the configured model."
 	}
@@ -80,7 +86,11 @@ func (s *promptSession) resolveSensitive(binding modelBinding, explicitEffort st
 }
 
 func (s *promptSession) catalogModel(id string) catalogModel {
-	for _, model := range s.catalog {
+	return findCatalogModel(s.catalog, id)
+}
+
+func findCatalogModel(catalog []catalogModel, id string) catalogModel {
+	for _, model := range catalog {
 		if model.ID == id {
 			return model
 		}

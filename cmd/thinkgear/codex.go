@@ -160,12 +160,17 @@ func (s *appServer) initialize(experimental bool) error {
 }
 
 func (s *appServer) catalog() ([]catalogModel, error) {
+	return s.providerCatalog("")
+}
+
+func (s *appServer) providerCatalog(provider string) ([]catalogModel, error) {
 	var models []catalogModel
 	seenCursors := make(map[string]bool)
 	params := struct {
-		Limit  int     `json:"limit"`
-		Cursor *string `json:"cursor,omitempty"`
-	}{Limit: 10}
+		Limit    int     `json:"limit"`
+		Cursor   *string `json:"cursor,omitempty"`
+		Provider string  `json:"modelProvider,omitempty"`
+	}{Limit: 10, Provider: provider}
 	for {
 		var page struct {
 			Data       []catalogModel `json:"data"`

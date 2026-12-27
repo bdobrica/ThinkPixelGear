@@ -141,7 +141,11 @@ With `sensitive` enabled, the fourth slot expresses a **per-turn topic preferenc
 
 Use `/sensitive` for one prompt, or `/model sensitive [effort]` to pin the slot. Without a pinned effort, the reasoning score maps onto the chosen slot's ladder. `/auto` clears the pin and any one-shot request. Check the maximum topic score and the selection source with `/why`. If an automatic topic match is unavailable, the launcher explains its ordinary fallback. An unavailable explicit choice holds the prompt locally.
 
-The launcher selects the fourth slot within the active provider. Switching a session from OpenAI to GLM-5.4 on Z.ai requires the planned [provider and history controls](PLAN.md#provider-changes). Every destination applies its own provider policies and the host's approval and sandbox settings.
+To switch to GLM-5.4, add Z.ai as a provider in Codex and use that provider ID in `models.sensitive`. Keep your ordinary provider as the Codex default. If you supply a custom model catalog, include the models for all four configured slots. Run `thinkgear codex` in strict mode for provider switches. The launcher checks the destination model and effort and verifies the checkout, approvals and sandbox before sending. [Z.ai Codex setup](https://docs.z.ai/devpack/tool/codex)
+
+Under `[switching]`, `cross_provider_history = "fresh"` starts a separate conversation on Z.ai and reuses the earlier ordinary thread on return. A follow-up that appears to rely on the latest conversation is held. Use `/history fresh ZAI` and re-enter the prompt to continue with separate history, or pin an eligible slot on the current provider.
+
+To share history, set `cross_provider_history = "fork"` before starting the session. Codex saves the threads locally so it can copy their messages, tool output and summaries. Use `/history fork ZAI` to authorize one transfer from the active branch, then enter the prompt. To return with continuity, separately authorize `/history fork openai` using your ordinary provider's actual ID. Each authorization applies to the next prompt attempt. `/why` shows the switch and `/status` shows the active provider and thread. Privacy entry clears this session and its pending authorization. [Provider changes](PLAN.md#provider-changes)
 
 ## Choose how much to automate
 

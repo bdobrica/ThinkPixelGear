@@ -55,6 +55,7 @@ func printTree(out io.Writer, explicitPath string) error {
 		} else {
 			fmt.Fprintln(table, "  sensitive binding unavailable")
 		}
+		fmt.Fprintf(table, "Cross-provider history · %s\n", p.Switching.CrossProviderHistory)
 	}
 	return table.Flush()
 }
@@ -139,6 +140,9 @@ func (d routeDecision) explain() string {
 		fmt.Fprint(&out, "\n  Fixed or catalog-default effort")
 	}
 	if d.dispatch != "" {
+		if d.providerChange != "" {
+			fmt.Fprintf(&out, "\n  %s", d.providerChange)
+		}
 		fmt.Fprintf(&out, "\n  %s", d.dispatch)
 		if d.turn.Status != "" {
 			fmt.Fprintf(&out, "\n  %s", d.turn)

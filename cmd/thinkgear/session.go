@@ -39,6 +39,12 @@ type promptSession struct {
 	server                    *appServer
 	thread                    codexThread
 	threadStartErr            error
+	originalProvider          string
+	originalAccess            threadAccess
+	providerCatalogs          map[string][]catalogModel
+	independentThreads        map[string]codexThread
+	seenThreads               map[string]bool
+	historyGrant              historyGrant
 	settingsUpdateUnavailable bool
 }
 
@@ -104,7 +110,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/privacy on|off\nDuring a turn, press Ctrl+C to cancel. Approval prompts also accept /cancel.", false
+		return "/status, /why, /help, /exit\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off\nDuring a turn, press Ctrl+C to cancel. Approval prompts also accept /cancel.", false
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":
@@ -113,13 +119,16 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		}
 		status := "Ordinary session. No Codex thread or turn is active."
 		if s.thread.ID != "" {
-			status = "Ordinary session. Codex thread " + s.thread.ID + " is idle."
+			status = "Ordinary session. Codex thread " + s.thread.ID + " is idle. Provider · " + s.thread.Provider + "."
 		}
 		if s.pin.slot != "" {
 			status += " Pinned " + s.pin.slot + " slot."
 		}
 		if s.sensitiveOnce {
 			status += " Sensitive slot requested for the next prompt."
+		}
+		if s.historyGrant.source != "" {
+			status += " Next prompt history · " + s.historyGrant.mode + " to " + s.historyGrant.provider + "."
 		}
 		return status, false
 	case "/why":
@@ -129,6 +138,8 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		return "No routing decision yet.", false
 	case "/resume":
 		return "Resume is unavailable.", false
+	case "/history":
+		return s.allowHistory(args), false
 	case "/privacy":
 		switch strings.ToLower(args) {
 		case "on":
@@ -172,6 +183,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		return "Pinned " + slot + " slot.", false
 	case "/auto":
 		s.sensitiveOnce, s.pin = false, modelPin{}
+		s.historyGrant = historyGrant{}
 		if reason := s.holdReason(); reason != "" {
 			return "Held locally. " + reason, false
 		}
@@ -184,6 +196,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 }
 
 func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {
+	defer func() { s.historyGrant = historyGrant{} }()
 	reason := s.holdReason()
 	pin, source := s.pin, "pin"
 	if s.sensitiveOnce {
@@ -241,11 +254,17 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	if _, err := fmt.Fprintf(out, "Prompt passed local checks. Recommendation · %s · t%d\n", decision.String(), decision.id); err != nil {
 		return err
 	}
+	previous := s.thread
 	params, err := s.prepareTurn(input, decision)
 	if err != nil {
 		decision.dispatch = "Held locally. " + err.Error() + "."
 		_, err := fmt.Fprintln(out, decision.dispatch)
 		return err
+	}
+	if decision.providerChange != "" {
+		if _, err := fmt.Fprintln(out, decision.providerChange); err != nil {
+			return err
+		}
 	}
 	decision.dispatch = s.dispatchSettings(*decision)
 	if _, err := fmt.Fprintln(out, decision.dispatch); err != nil {
@@ -253,6 +272,9 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	}
 	select {
 	case <-interrupt:
+		if previous.ID != "" && s.thread.ID != previous.ID {
+			s.thread = previous
+		}
 		decision.dispatch = "Canceled before submission."
 		_, err := fmt.Fprintln(out, decision.dispatch)
 		return err
@@ -262,6 +284,7 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	if err != nil {
 		return err
 	}
+	s.thread.lastTurnID = decision.turn.ID
 	// A terminal event records the host outcome. Task resolution still comes
 	// from the user's wording, and an unfinished known step needs fresh evidence.
 	if decision.turn.Status != "completed" && nextTask.resolution == knownFix {
@@ -299,6 +322,9 @@ func (s *promptSession) closeOrdinary() {
 		s.server = nil
 	}
 	s.thread, s.threadStartErr = codexThread{}, nil
+	s.originalProvider, s.originalAccess = "", threadAccess{}
+	s.providerCatalogs, s.independentThreads, s.seenThreads = nil, nil, nil
+	s.historyGrant = historyGrant{}
 	s.catalog = nil
 	s.settingsUpdateUnavailable = false
 }

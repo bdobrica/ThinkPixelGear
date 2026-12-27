@@ -126,6 +126,7 @@ while IFS= read -r line; do
     id=${id%%,*}
     case "$line" in
       *'"method":"initialize"'*) printf '{"id":%s,"result":{}}\n' "$id";;
+      *'"method":"model/list"'*'"modelProvider":"fixture-other"'*) printf '{"id":%s,"error":{"code":-32600,"message":"provider not configured"}}\n' "$id";;
       *'"method":"model/list"'*) printf '{"id":%s,"result":{"data":%s}}\n' "$id" '` + string(catalog) + `';;
       *'"method":"thread/start"'*) printf '{"id":%s,"result":{"thread":{"id":"fixture-thread","modelProvider":"openai","status":{"type":"idle"}}}}\n' "$id";;
       *'"method":"thread/read"'*)
@@ -200,7 +201,6 @@ done
 				"Latest token usage · 35000 input (32000 cached) · 12 output",
 				"Held locally. The prompt names a protected path.",
 				"Held locally. Codex did not advertise the pinned effort for this slot.",
-				"Held locally. " + sensitiveHold + " The configured model requires a different Codex provider.",
 				"Fallback · " + sensitiveHold + " Codex did not advertise the configured model.",
 				"Held locally. " + sensitiveHold + " Enable the sensitive metric in the policy.",
 				"Held locally. " + privateHold,
@@ -211,6 +211,13 @@ done
 				if !strings.Contains(out.String(), message) {
 					t.Errorf("missing %q in %s", message, &out)
 				}
+			}
+			foreignHold := "Codex could not list the configured provider's models."
+			if mode == "codex --single-request" {
+				foreignHold = "Provider switching requires strict Codex settings readback."
+			}
+			if !strings.Contains(out.String(), "Held locally. "+sensitiveHold+" "+foreignHold) {
+				t.Fatal(out.String())
 			}
 			if strings.Contains(out.String(), "synthetic quotation") || strings.Contains(out.String(), ".env.marker") {
 				t.Fatal("prompt evidence leaked to diagnostics")
@@ -236,7 +243,9 @@ done
 				case "thread/start":
 					starts++
 				case "model/list":
-					catalogs++
+					if !bytes.Contains(request.Params, []byte(`"modelProvider"`)) {
+						catalogs++
+					}
 				case "turn/start":
 					var turn turnStartParams
 					if err := json.Unmarshal(request.Params, &turn); err != nil {

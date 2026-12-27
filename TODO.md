@@ -77,9 +77,9 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 **Milestone 2B.** A user can choose GLM-5.4 by task topic with local or remote scoring. It follows the early comparison and no earlier milestone depends on it. See [compound rules](PLAN.md#compound-rules) and [sensitive work](PLAN.md#sensitive-work).
 
 - [x] **GEAR-011** Added the optional [fourth slot](PLAN.md#sensitive-work), local topic phrases and the maximum third coordinate. Added `/model <slot> [effort]`, one-shot `/sensitive` and `/auto`. A local Codex fixture verified scores below and at the cutoff after a cached-token report, an unrelated typo returning to ordinary routing, two-value scoring after disabling the metric and holds for unavailable explicit choices. Provider switching and cache retention remain covered by GEAR-012 and GEAR-020.
-- [ ] **GEAR-012** Support [provider changes](PLAN.md#provider-changes) for GLM-5.4 on a configured Codex Z.ai provider. Verify a fresh thread receives no earlier conversation. Exercise opt-in forks in both directions with harmless text. Verify the policy never allows a fork at a privacy boundary. Confirm the latest branch, effort, approval policy and sandbox before submission.
+- [x] **GEAR-012** Added [provider changes](PLAN.md#provider-changes) for GLM-5.4 on a configured Codex Z.ai provider. Codex CLI 0.180.0 with two loopback providers verified empty fresh history, separate thread reuse, authorized forks in both directions from the latest branch and a clean privacy reset. Verified the selected effort, checkout, approvals and sandbox before sending. Protocol tests hold mismatched provider, branch and access settings.
 
-**Try it.** Enable `sensitive` as the only optional metric and try the [topic examples](README.md#when-to-prefer-glm-54) with a fourth model on the current provider. Check the selected slot and effort independently. Turn the option off and confirm the original two-metric tree returns.
+**Try it.** Enable `sensitive` as the only optional metric and try the [topic examples](README.md#when-to-prefer-glm-54). With a configured Z.ai slot, use harmless markers to compare a fresh switch and an explicitly authorized fork. Check the selected slot, effort and branch with `/why`. Turn the option off and confirm the original two-metric tree returns.
 
 ### Optional features check
 

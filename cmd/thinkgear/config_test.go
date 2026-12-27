@@ -180,6 +180,24 @@ func TestPolicyRejectsInvalidRuleGraph(t *testing.T) {
 	}
 }
 
+func TestCrossProviderHistoryPolicy(t *testing.T) {
+	const history = `cross_provider_history = "fresh"`
+	for _, trial := range []struct{ field, want string }{
+		{"", "fresh"},
+		{`cross_provider_history = "fork"`, "fork"},
+		{`cross_provider_history = "synthetic-secret-marker"`, ""},
+	} {
+		p, err := decodePolicy(bytes.Replace(defaultPolicy, []byte(history), []byte(trial.field), 1))
+		if trial.want == "" {
+			if err == nil || !strings.Contains(err.Error(), "switching.cross_provider_history") || strings.Contains(err.Error(), "synthetic-secret-marker") {
+				t.Fatalf("unexpected history validation error: %v", err)
+			}
+		} else if err != nil || p.Switching.CrossProviderHistory != trial.want {
+			t.Fatalf("history = %q, want %q (%v)", p.Switching.CrossProviderHistory, trial.want, err)
+		}
+	}
+}
+
 func TestConcurrentPolicyInitialization(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "thinkgear", "thinkgear.toml")
 	for range 4 {

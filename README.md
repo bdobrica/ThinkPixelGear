@@ -116,11 +116,13 @@ Run `thinkgear uninstall codex` to remove the registration. Use `thinkgear codex
 
 ## Check OpenCode compatibility
 
-Run `thinkgear install opencode`, then open or reload OpenCode V2. The command installs the bundled TypeScript plugin under `$XDG_CONFIG_HOME/opencode/plugins/thinkpixelgear` or `~/.config/opencode/plugins/thinkpixelgear`.
+Run `thinkgear install opencode` from a stable installation of the ThinkPixelGear binary, then open or reload OpenCode V2. The command installs or updates the bundled plugin under `$XDG_CONFIG_HOME/opencode/plugins/thinkpixelgear` or `~/.config/opencode/plugins/thinkpixelgear`. Rerun it if you move the binary.
 
 Run `thinkgear doctor opencode` to read the most recent report from that OpenCode profile. It shows the default and last observed primary provider, the separate Z.AI and Z.AI Coding Plan catalogs, and each model's advertised variants. It distinguishes hook registration from actual invocation. Run it again after your next normal OpenCode turn to check which hooks fired. [OpenCode variants](https://opencode.ai/docs/models/#variants)
 
-This adapter currently reports compatibility. It requires no classifier credentials and writes only hook and catalog metadata. Live routing, shadow recommendations, and OpenCode privacy are unavailable in this build. Run `thinkgear uninstall opencode` and reload OpenCode to remove the plugin. Your OpenCode configuration and other plugins stay intact. [OpenCode plugin discovery and reload](https://opencode.ai/docs/plugins/)
+Submit a short prompt or a custom command that submits a prompt. In the same checkout, `thinkgear explain --last` shows the local **Shadow recommendation** and its scored rules. `thinkgear watch` follows new recommendations. Local controls such as changing the selected model create no recommendation. The bridge scores text up to 64 KiB, respects the history setting and skips protected paths, credential-shaped prompts and active private checkout locks. It saves scores and a deduplication digest in the local journal. OpenCode controls input, tools, delivery and model settings. Live routing and OpenCode privacy are unavailable in this build. [OpenCode prompt hooks](https://opencode.ai/docs/build/plugins/server/#prompt-admission)
+
+Run `thinkgear uninstall opencode` and reload OpenCode to remove the plugin. Your OpenCode configuration and other plugins stay intact. [OpenCode plugin discovery and reload](https://opencode.ai/docs/plugins/)
 
 ## Add Jev
 

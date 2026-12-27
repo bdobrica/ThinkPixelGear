@@ -19,6 +19,10 @@ func main() {
 		recordCodexShadow(os.Stdin)
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == openCodeAdmissionCommand {
+		runOpenCodeAdmission(os.Stdin, os.Stdout)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "__private-runtime" {
 		os.Exit(privateRuntimeMain(os.Args[2:]))
 	}

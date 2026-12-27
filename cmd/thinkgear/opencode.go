@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 //go:embed plugins/thinkpixelgear.ts
@@ -21,6 +23,9 @@ const (
 	openCodePluginName = "index.ts"
 	openCodeReportName = ".thinkpixelgear-capabilities"
 	maxOpenCodeReport  = 768 << 10
+	openCodeBinaryLine = "const thinkgearBinary = "
+	// Published source from GEAR-025. Only the exact old diagnostics plugin is managed.
+	openCodeDiagnosticPluginHash = "2739ae1959d97432ba8b62a2554c2673517d03e56041707ee9daa31552cf1b18"
 )
 
 func openCodePluginDir() (string, error) {
@@ -49,7 +54,12 @@ func configureOpenCodePlugin(out io.Writer, install bool) error {
 	if err != nil {
 		return err
 	}
+	var bundled []byte
 	if install {
+		bundled, err = renderOpenCodePlugin()
+		if err != nil {
+			return err
+		}
 		// Check each existing directory before creating anything beneath it.
 		for _, path := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir), dir} {
 			if err := checkOwnedDirectory(path, false); errors.Is(err, os.ErrNotExist) {
@@ -70,7 +80,7 @@ func configureOpenCodePlugin(out io.Writer, install bool) error {
 	}
 
 	path := filepath.Join(dir, openCodePluginName)
-	info, err := installedOpenCodePlugin(path)
+	info, prior, err := installedOpenCodePlugin(path)
 	if errors.Is(err, os.ErrNotExist) {
 		if !install {
 			_, err := fmt.Fprintln(out, "ThinkPixelGear's OpenCode plugin is already absent.")
@@ -83,16 +93,16 @@ func configureOpenCodePlugin(out io.Writer, install bool) error {
 		if len(entries) != 0 {
 			return errors.New("the OpenCode plugin directory already contains user files")
 		}
-		if err := writeNewPolicy(path, openCodePlugin); err != nil {
+		if err := writeNewPolicy(path, bundled); err != nil {
 			// A concurrent installation may have published the same file.
-			if _, checkErr := installedOpenCodePlugin(path); checkErr != nil {
+			if _, current, checkErr := installedOpenCodePlugin(path); checkErr != nil || !bytes.Equal(current, bundled) {
 				return err
 			}
 		}
 	} else if err != nil {
 		return err
 	} else if !install {
-		current, err := installedOpenCodePlugin(path)
+		current, _, err := installedOpenCodePlugin(path)
 		if err != nil || !os.SameFile(info, current) {
 			return errors.New("the OpenCode plugin changed during removal")
 		}
@@ -107,6 +117,10 @@ func configureOpenCodePlugin(out io.Writer, install bool) error {
 		}
 		// Remove only an empty plugin directory. Leave neighboring files alone.
 		_ = os.Remove(dir)
+	} else if !bytes.Equal(prior, bundled) {
+		if err := replacePolicy(path, prior, bundled); err != nil {
+			return fmt.Errorf("replace the OpenCode plugin: %w", err)
+		}
 	}
 	if install {
 		_, err = fmt.Fprintln(out, "ThinkPixelGear OpenCode plugin installed at", path, "\nOpen or reload OpenCode V2, then run thinkgear doctor opencode.")
@@ -116,20 +130,56 @@ func configureOpenCodePlugin(out io.Writer, install bool) error {
 	return err
 }
 
-func installedOpenCodePlugin(path string) (os.FileInfo, error) {
-	f, err := openOwnedFile(path, os.O_RDONLY, false)
-	if errors.Is(err, os.ErrNotExist) {
+func renderOpenCodePlugin() ([]byte, error) {
+	exe, err := os.Executable()
+	if err != nil {
 		return nil, err
 	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil || !filepath.IsAbs(exe) || !utf8.ValidString(exe) {
+		return nil, errors.New("could not locate the ThinkPixelGear executable")
+	}
+	path, err := json.Marshal(exe)
 	if err != nil {
-		return nil, errors.New("the OpenCode plugin path is occupied by a file ThinkPixelGear cannot manage")
+		return nil, err
+	}
+	prefix := openCodeBinaryLine + string(path) + "\n"
+	_, body, _ := bytes.Cut(openCodePlugin, []byte("\n"))
+	return append([]byte(prefix), body...), nil
+}
+
+func installedOpenCodePlugin(path string) (os.FileInfo, []byte, error) {
+	f, err := openOwnedFile(path, os.O_RDONLY, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, err
+	}
+	if err != nil {
+		return nil, nil, errors.New("the OpenCode plugin path is occupied by a file ThinkPixelGear cannot manage")
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, int64(len(openCodePlugin))+1))
-	if err != nil || !bytes.Equal(data, openCodePlugin) {
-		return nil, errors.New("the OpenCode plugin has different contents. Review it before replacing or removing it")
+	limit := len(openCodePlugin) + (32 << 10)
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil || len(data) > limit || !managedOpenCodePlugin(data) {
+		return nil, nil, errors.New("the OpenCode plugin has different contents. Review it before replacing or removing it")
 	}
-	return f.Stat()
+	info, err := f.Stat()
+	return info, data, err
+}
+
+func managedOpenCodePlugin(data []byte) bool {
+	if fmt.Sprintf("%x", sha256.Sum256(data)) == openCodeDiagnosticPluginHash {
+		return true
+	}
+	line, body, ok := bytes.Cut(data, []byte("\n"))
+	encoded, hasPath := bytes.CutPrefix(line, []byte(openCodeBinaryLine))
+	_, bundledBody, _ := bytes.Cut(openCodePlugin, []byte("\n"))
+	var exe string
+	if !ok || !hasPath || !bytes.Equal(body, bundledBody) ||
+		json.Unmarshal(encoded, &exe) != nil || !filepath.IsAbs(exe) {
+		return false
+	}
+	canonical, err := json.Marshal(exe)
+	return err == nil && bytes.Equal(canonical, encoded)
 }
 
 type openCodeReport struct {
@@ -138,6 +188,7 @@ type openCodeReport struct {
 	DefaultProvider string `json:"defaultProvider"`
 	DefaultModel    string `json:"defaultModel"`
 	PrimaryProvider string `json:"primaryProvider"`
+	AdmissionBridge bool   `json:"admissionBridge"`
 	Hooks           struct {
 		Prompt  string `json:"prompt"`
 		Resolve string `json:"resolve"`
@@ -186,13 +237,13 @@ func validOpenCodeHook(status string) bool {
 }
 
 func printOpenCodeDoctor(out io.Writer) error {
-	var report openCodeReport
+	var source []byte
 	dir, err := openCodePluginDir()
 	if err == nil {
 		err = checkOpenCodePluginDir(dir)
 	}
 	if err == nil {
-		_, err = installedOpenCodePlugin(filepath.Join(dir, openCodePluginName))
+		_, source, err = installedOpenCodePlugin(filepath.Join(dir, openCodePluginName))
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -202,15 +253,15 @@ func printOpenCodeDoctor(out io.Writer) error {
 		_, err := fmt.Fprintln(out, "OpenCode live and shadow compatibility unknown. Check the user plugin directory and registration.")
 		return err
 	}
-	report, err = readOpenCodeReport(dir)
+	report, err := readOpenCodeReport(dir)
 	if err != nil {
 		_, err := fmt.Fprintln(out, "OpenCode live and shadow compatibility unknown. Open or reload a local OpenCode V2 instance to collect its hook and model catalog report.")
 		return err
 	}
-	return report.print(out)
+	return report.print(out, bytes.HasPrefix(source, []byte(openCodeBinaryLine)))
 }
 
-func (r openCodeReport) print(out io.Writer) error {
+func (r openCodeReport) print(out io.Writer, bridgeInstalled bool) error {
 	var text strings.Builder
 	fmt.Fprintf(&text, "OpenCode %s (last plugin report)\n", r.Version)
 	fmt.Fprintf(&text, "  Prompt hook: %s\n  Primary model resolver: %s\n", r.Hooks.Prompt, r.Hooks.Resolve)
@@ -253,7 +304,16 @@ func (r openCodeReport) print(out io.Writer) error {
 	case "observed":
 		fmt.Fprintln(&text, "  Shadow compatibility confirmed for the prompt hook.")
 	}
-	fmt.Fprintln(&text, "  Adapter mode: diagnostics only. OpenCode privacy is unavailable.")
+	if bridgeInstalled {
+		bridge := "unverified"
+		if r.AdmissionBridge {
+			bridge = "observed"
+		}
+		fmt.Fprintf(&text, "  Go admission bridge: %s\n", bridge)
+		fmt.Fprintln(&text, "  Adapter mode: local shadow recommendations. Live routing and OpenCode privacy are unavailable.")
+	} else {
+		fmt.Fprintln(&text, "  Adapter mode: diagnostics. Run thinkgear install opencode and reload to enable the admission bridge.")
+	}
 	_, err := io.WriteString(out, text.String())
 	return err
 }

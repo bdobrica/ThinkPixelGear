@@ -297,7 +297,7 @@ func printRecordedDecision(out io.Writer, explicitPath, lookup string) error {
 	}
 	var result strings.Builder
 	label, provider, timing := "Recorded decision", "Requested provider", "Decision and dispatch elapsed time"
-	if record.Dispatch == shadowDispatch {
+	if record.isShadow() {
 		label, provider, timing = "Shadow recommendation", "Recommended provider", "Recommendation elapsed time"
 	}
 	fmt.Fprintf(&result, "%s · %s · session %s\nPolicy %s · %s\n",

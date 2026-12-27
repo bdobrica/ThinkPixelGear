@@ -1,11 +1,54 @@
+const thinkgearBinary = ""
+import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { lstat, rename, unlink, writeFile } from "node:fs/promises"
+import { isAbsolute } from "node:path"
 import { Plugin } from "@opencode/plugin"
 
 const source = new URL(import.meta.url)
 const report = new URL("./.thinkpixelgear-capabilities", source)
 const zai = new Set(["zai", "zai-coding-plan"])
 const id = (value: string | undefined) => typeof value === "string" && /^[\w./:@+-]{1,120}$/.test(value)
+
+function admit(directory: string, sessionID: string, messageID: string, text: string | undefined, signal: AbortSignal) {
+  if (!id(sessionID) || !id(messageID) || typeof text !== "string" || !text.trim() ||
+      Buffer.byteLength(text) > 64 * 1024 || !isAbsolute(directory) || signal.aborted) return
+  const request = JSON.stringify({ schema: 1, event: "prompt", sessionID, messageID, directory, text })
+  if (Buffer.byteLength(request) > 512 * 1024) return
+
+  // The scorer only needs the user's config and state roots. Never inherit provider credentials.
+  const env = Object.fromEntries(["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]
+    .map((key) => [key, process.env[key]])
+    .filter(([, value]) => typeof value === "string" && isAbsolute(value)))
+  return new Promise<boolean>((resolve) => {
+    const child = spawn(thinkgearBinary, ["__opencode-admission"], {
+      cwd: directory, env, stdio: ["pipe", "pipe", "ignore"],
+      timeout: 1500, killSignal: "SIGKILL", signal,
+    })
+    let response = ""
+    let oversized = false
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (response.length + chunk.length > 256) {
+        oversized = true
+        child.kill("SIGKILL")
+        return
+      }
+      response += chunk.toString("utf8")
+    })
+    child.stdin.on("error", () => {})
+    child.on("error", () => resolve(false))
+    child.on("close", (code) => {
+      if (code !== 0 || oversized) return resolve(false)
+      try {
+        const reply = JSON.parse(response)
+        resolve(reply?.schema === 1 && ["recorded", "duplicate", "skipped"].includes(reply.status))
+      } catch {
+        resolve(false)
+      }
+    })
+    child.stdin.end(request)
+  })
+}
 
 export default Plugin.define({
   id: "thinkpixelgear",
@@ -16,6 +59,8 @@ export default Plugin.define({
     const hooks = { prompt: "unavailable", resolve: "unavailable" }
     const events = new AbortController()
     let primaryProvider = ""
+    let admissionBridge = false
+    let admissionsInFlight = 0
     let pending = Promise.resolve()
     let queued = false
     const sample = () => {
@@ -40,6 +85,7 @@ export default Plugin.define({
           defaultProvider: id(selected?.data?.providerID) ? selected?.data?.providerID : "",
           defaultModel: id(selected?.data?.id) ? selected?.data?.id : "",
           primaryProvider,
+          admissionBridge,
           catalogAvailable,
           catalogTruncated: models.length > 128 || models.some((model) => model.variants.length > 32),
           models: models.slice(0, 128).map((model) => ({
@@ -68,7 +114,23 @@ export default Plugin.define({
       sample()
     }
     try {
-      await ctx.session.hook("prompt", () => observe("prompt"))
+      await ctx.session.hook("prompt", async ({ sessionID, messageID, prompt }) => {
+        observe("prompt")
+        if (admissionsInFlight >= 8) return
+        admissionsInFlight++
+        try {
+          const current = await lstat(source)
+          if (current.ino !== installed.ino || current.dev !== installed.dev) return
+          if (await admit(ctx.location.directory, sessionID, messageID, prompt?.text, events.signal) && !admissionBridge) {
+            admissionBridge = true
+            sample()
+          }
+        } catch {
+          // A scoring failure leaves the native draft alone.
+        } finally {
+          admissionsInFlight--
+        }
+      })
       hooks.prompt = "registered"
     } catch {}
     try {

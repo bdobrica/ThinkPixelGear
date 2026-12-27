@@ -35,6 +35,7 @@ type decisionRecord struct {
 	ProviderFrom  string            `json:"provider_from,omitempty"`
 	HistoryMode   string            `json:"provider_history,omitempty"`
 	Dispatch      string            `json:"dispatch"`
+	AdmissionID   string            `json:"admission_id,omitempty"`
 	TurnID        string            `json:"turn_id,omitempty"`
 	TurnStatus    string            `json:"turn_status,omitempty"`
 	Outcome       taskOutcome       `json:"outcome,omitempty"`
@@ -206,6 +207,10 @@ func historyIdentifier(id string) string {
 
 func (r decisionRecord) id() string { return fmt.Sprintf("t%d-%s", r.Number, r.Session) }
 
+func (r decisionRecord) isShadow() bool {
+	return r.Dispatch == shadowDispatch || r.Dispatch == openCodeShadowDispatch
+}
+
 func (p decisionPolicy) weights() string {
 	weights := make([]string, 0, len(p.Rules))
 	for _, rule := range p.Rules {
@@ -291,6 +296,8 @@ func savedDispatchText(status, settings string) string {
 	switch status {
 	case shadowDispatch:
 		return "Stock Codex hook · local recommendation only. Codex controls delivery and model settings."
+	case openCodeShadowDispatch:
+		return "OpenCode prompt hook · local slot recommendation. OpenCode controls delivery and model settings."
 	case "finished":
 		if settings != "" {
 			return "Codex settings " + settings + "."

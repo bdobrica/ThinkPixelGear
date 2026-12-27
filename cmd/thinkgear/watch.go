@@ -73,12 +73,12 @@ func showNewDecisions(path string, seen map[string]bool, out io.Writer) (map[str
 		id := record.id()
 		if out != nil && !seen[id] && !current[id] {
 			label := "Recorded decision"
-			if record.Dispatch == shadowDispatch {
+			if record.isShadow() {
 				label = "Shadow recommendation"
 			}
 			d := record.decision()
 			row := fmt.Sprintf("%s · %s · %s", label, id, d.String())
-			if record.Dispatch != shadowDispatch {
+			if !record.isShadow() {
 				row += " · " + d.dispatch
 			}
 			if _, err := fmt.Fprintln(out, terminalText(row)); err != nil {

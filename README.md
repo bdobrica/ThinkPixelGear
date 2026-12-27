@@ -150,7 +150,9 @@ variants = ["low", "high", "max"]
 
 Set `opencode.medium` and `opencode.high` the same way for those slots. List variants in increasing effort order or omit the list for native variant selection. The sensitive binding uses the [topic metric and matching rule variants](PLAN.md#sensitive-work). Unbound slots, unsupported choices and ambiguous turns keep the host selection. Run `thinkgear config validate` after editing.
 
-Use live routing only when OpenCode enforces the checkout's data and tool permissions, including for auxiliary requests. The adapter only changes a matched primary turn and its tool continuations. OpenCode manages prompt and tool delivery, and OpenCode privacy is unavailable. Enabling the `privacy` metric keeps this adapter in recommendation mode. [OpenCode policies](https://opencode.ai/docs/policies/)
+Queued prompts can get their own selection after the current reply finishes. Cancelling an inbox item preserves the active choice and other queued choices. A prompt steered into unfinished tool work leaves the resulting request on OpenCode's selected model and variant. The draft's local recommendation remains available.
+
+Before enabling routing, configure OpenCode's `provider.use` allowlist for primary and auxiliary requests and use `tool.use` policies to hard-deny access to protected files. Check the effective tool permissions and attachment handling for the checkout. The adapter applies `sharing.protected_paths` to local scoring. OpenCode enforces the actual data and tool boundaries. OpenCode privacy is unavailable, and enabling the `privacy` metric keeps the adapter in recommendation mode. [OpenCode policies](https://opencode.ai/docs/policies/)
 
 `thinkgear doctor opencode` shows the last resolver override. Check the assistant message for the served model and variant, since OpenCode's session picker can retain the original selection. `thinkgear explain --last` shows the saved recommendation. Remove the `[opencode]` settings and their slot tables to return to recommendation mode on the next prompt. [OpenCode model resolver](https://opencode.ai/docs/build/plugins/server/#model-resolve)
 

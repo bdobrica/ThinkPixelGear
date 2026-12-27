@@ -13,29 +13,44 @@ const id = (value: string | undefined) => typeof value === "string" && /^[\w./:@
 type Selection = { providerID: string; id: string; variant?: string }
 type Admission = { schema: 1; status: string; selection?: Selection }
 type Turn = {
-  messageID: string
+  sessionID: string
   expires: number
   choice?: Selection
   native?: Selection
+  deliverySequence?: number
+}
+type Message = {
+  type: string
+  id: string
+  finish?: string
+  time?: { created: number; completed?: number }
+  error?: unknown
 }
 
 function sameSelection(a: Selection, b: Selection) {
   return a.providerID === b.providerID && a.id === b.id && a.variant === b.variant
 }
 
-function matchesTurn(messages: readonly { type: string; id: string }[], turn: Turn) {
-  let matched = false
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]
-    if (message.type === "idle") break
-    if (message.type === "user") {
-      if (matched || message.id !== turn.messageID) return false
-      matched = true
-    } else if (!matched && (!turn.native || message.type !== "assistant")) {
-      return false
-    }
-  }
-  return matched
+function finished(message: Message | undefined, finish: string) {
+  return message?.type === "assistant" && message.finish === finish &&
+    typeof message.time?.completed === "number" && !message.error
+}
+
+function currentPrompt(messages: readonly Message[]) {
+  let i = messages.length - 1
+  while (finished(messages[i], "tool-calls")) i--
+  const prompt = messages[i]
+  let boundary = i - 1
+  while (messages[boundary]?.type === "model-switched" || messages[boundary]?.type === "agent-switched") boundary--
+  const before = messages[boundary]
+  // OpenCode can drain the queue after a final reply without writing an idle
+  // marker. A steer delivered during tool work has no such boundary.
+  if (prompt?.type !== "user" || (before && before.type !== "idle" && !finished(before, "stop"))) return
+  return { messageID: prompt.id, continuation: i < messages.length - 1 }
+}
+
+function turnKey(sessionID: string, messageID: string) {
+  return sessionID + "\0" + messageID
 }
 
 function admit(directory: string, sessionID: string, messageID: string, text: string | undefined, signal: AbortSignal) {
@@ -155,15 +170,14 @@ export default Plugin.define({
     try {
       await ctx.session.hook("prompt", async ({ sessionID, messageID, prompt }) => {
         observe("prompt")
-        // Superseding a draft removes its choice immediately. The resolver
-        // will still require exactly one delivered user message.
-        turns.delete(sessionID)
         if (admissionsInFlight >= 8) return
-        const turn: Turn = { messageID, expires: Date.now() + 5 * 60_000 }
-        for (const [session, entry] of turns) {
-          if (!entry.native && entry.expires <= Date.now()) turns.delete(session)
+        const key = turnKey(sessionID, messageID)
+        const now = Date.now()
+        const turn: Turn = { sessionID, expires: now + 5 * 60_000 }
+        for (const [key, entry] of turns) {
+          if (!entry.native && entry.expires <= now) turns.delete(key)
         }
-        if (turns.size < 128) turns.set(sessionID, turn)
+        if (turns.size < 128 && !turns.has(key)) turns.set(key, turn)
         admissionsInFlight++
         try {
           if (!await stillInstalled()) return
@@ -173,7 +187,8 @@ export default Plugin.define({
             sample()
           }
           const choice = reply?.selection
-          if (reply?.status === "recorded" && choice && zai.has(choice.providerID) && id(choice.id) &&
+          if (turns.get(key) === turn && reply?.status === "recorded" && choice &&
+              zai.has(choice.providerID) && id(choice.id) &&
               (choice.variant === undefined || id(choice.variant))) {
             turn.choice = choice
             routingEligible = true
@@ -182,7 +197,7 @@ export default Plugin.define({
         } catch {
           // A scoring failure leaves the native draft alone.
         } finally {
-          if (!turn.choice && turns.get(sessionID) === turn) turns.delete(sessionID)
+          if (!turn.choice && turns.get(key) === turn) turns.delete(key)
           admissionsInFlight--
         }
       })
@@ -199,20 +214,29 @@ export default Plugin.define({
         }
         observe("resolve")
 
-        const turn = turns.get(sessionID)
-        const choice = turn?.choice
-        if (!choice) return
-        let matched = false
+        const candidates = [...turns].filter(([, turn]) => turn.sessionID === sessionID && turn.choice)
+        if (candidates.length === 0) return
+        const active = candidates.find(([, turn]) => turn.native)?.[1]
+        let matched: Turn | undefined
+        let current: Turn | undefined
         try {
-          if (choice.providerID !== provider || (turn.native && !sameSelection(turn.native, model)) ||
-              (!turn.native && turn.expires <= Date.now())) return
           const options = { signal: AbortSignal.timeout(750) }
-          const [messages, catalog, installed] = await Promise.all([
+          const [messages, session, catalog, installed] = await Promise.all([
             ctx.session.context({ sessionID }, options),
+            ctx.session.get({ sessionID }, options),
             ctx.model.list(undefined, options),
             stillInstalled(),
           ])
-          if (!installed || turns.get(sessionID) !== turn || !matchesTurn(messages, turn)) return
+          if (!installed || session.location?.directory !== ctx.location.directory) return
+          const prompt = currentPrompt(messages)
+          if (!prompt) return
+          const key = turnKey(sessionID, prompt.messageID)
+          const turn = candidates.find(([candidate]) => candidate === key)?.[1]
+          const choice = turn?.choice
+          if (!turn || !choice || turns.get(key) !== turn) return
+          current = turn
+          if (choice.providerID !== provider || (turn.native && !sameSelection(turn.native, model)) ||
+              (!turn.native && (prompt.continuation || turn.expires <= Date.now()))) return
 
           const models = catalog.data.filter((m) => m.enabled && m.providerID === provider)
           const original = models.find((m) => m.id === model.id)
@@ -227,8 +251,8 @@ export default Plugin.define({
             (target.limit.input ?? target.limit.context) < (original.limit.input ?? original.limit.context)
           )) return
 
-          matched = true
-          turn.native = model
+          matched = turn
+          turn.native = { ...model }
           const variant = choice.variant ?? (model.id === choice.id ? model.variant : undefined)
           const selection = { providerID: provider, id: choice.id, ...(variant ? { variant } : {}) }
           if (!sameSelection(model, selection)) {
@@ -239,7 +263,11 @@ export default Plugin.define({
         } catch {
           // A failed readback leaves OpenCode's selection in place.
         } finally {
-          if (!matched && turns.get(sessionID) === turn) turns.delete(sessionID)
+          // Retire the prior active choice when a different or ambiguous step
+          // resolves. Other inbox drafts may still be waiting for delivery.
+          for (const [key, turn] of candidates) {
+            if (turn !== matched && (turn === active || turn === current) && turns.get(key) === turn) turns.delete(key)
+          }
         }
       })
       hooks.resolve = "registered"
@@ -247,16 +275,28 @@ export default Plugin.define({
     sample()
     void (async () => {
       const types = ["model.updated", "session.execution.succeeded", "session.execution.failed",
-        "session.execution.interrupted", "session.inbox.cancelled", "session.deleted"] as const
+        "session.execution.interrupted", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] as const
       for await (const event of ctx.event.subscribe({ types: [...types], signal: events.signal })) {
         if (event.type === "model.updated") {
           if (event.location?.directory === ctx.location.directory) sample()
           continue
         }
-        const turn = turns.get(event.data.sessionID)
-        if (!turn) continue
-        if (event.type === "session.inbox.cancelled" ? event.data.inboxID === turn.messageID :
-            event.type === "session.deleted" || turn.native) turns.delete(event.data.sessionID)
+        const { sessionID } = event.data
+        if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
+          const key = turnKey(sessionID, event.data.inboxID)
+          if (event.type === "session.inbox.cancelled") turns.delete(key)
+          else {
+            const turn = turns.get(key)
+            if (turn) turn.deliverySequence = event.durable.seq
+          }
+          continue
+        }
+        for (const [key, turn] of turns) {
+          // A delayed terminal event must spare drafts delivered later or
+          // still in the inbox. The transcript remains the resolver's authority.
+          if (turn.sessionID === sessionID && (event.type === "session.deleted" ||
+              (turn.deliverySequence !== undefined && turn.deliverySequence < event.durable.seq))) turns.delete(key)
+        }
       }
     })().catch(() => {})
     return () => {

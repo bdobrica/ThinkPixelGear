@@ -1,0 +1,393 @@
+# ThinkPixelGear implementation plan
+
+A developer installs ThinkPixelGear, opens a repository in Codex and sees why each real prompt received a particular model and reasoning level.
+
+Start with [two prompts in one Codex thread](README.md#try-a-codex-session). Change one documented flag value, then investigate why configuration sometimes overrides it. The first turn should make a small diff. The second should reuse the conversation and locate the precedence rule. Enter `/why` to inspect the switch. This entire path works with local scoring, three ordinary slots and no classifier account.
+
+Work in [checklist](TODO.md) order, which puts the cheap, decisive items first: confirm the installed App Server contract, choose between the stock terminal and a custom prompt loop, complete the two-turn trial, then compare routing against a pinned baseline on a week of real work. Jev, privacy, the fourth slot, session policies and OpenCode follow that comparison. Each is expensive, and none is known to help until the comparison says so.
+
+## Install and initialize
+
+Ship the same Go executable for manual use and the [one-line install](README.md#install). The first usable build can run from a checkout. Generate the installer once that build can complete the two-turn trial. Publishing a release is a separate action.
+
+1. **Bundle the policy.** Embed a versioned `defaults/thinkgear.toml` using `go:embed`. A maintainer can replace this file at build time. Parse it with the runtime validator before packaging. The bundled policy must work locally without keys, a local inference runtime or agent-specific configuration changes. Never bundle user state or credentials.
+2. **Install for one user.** Generate a POSIX `sh` installer per release. Map `uname` results to available OS and architecture pairs. For each binary, include its release URL and expected SHA-256 digest in the script. Download over HTTPS to a temporary file in `~/.local/bin`, verify with `sha256sum` or `shasum -a 256`, then mark executable. Stop on unsupported platforms, missing verification tools, failed downloads or a mismatch. Clean up temporary files. Define the installer function before calling it on the final line. Keep all mutations inside that function.
+3. **Initialize once.** Run the verified binary’s `config init`. Use an explicit `--config` path if supplied, else `$XDG_CONFIG_HOME/thinkgear/thinkgear.toml` or `~/.config/thinkgear/thinkgear.toml`. Create the config directory with mode `0700` and the file with mode `0600` when absent. Write the complete template atomically without replacing an existing file, even on a concurrent install. Direct binary users get the same initialization on first launch. Keep `config path` and `config validate` offline.
+4. **Preserve upgrades.** Replace the executable by a same-directory rename after checks succeed. Keep the existing installation usable on a staging failure. Preserve custom config byte for byte and report incompatible settings with their location. Never reset an invalid policy silently. Print the version, config path, executable path, PATH guidance if needed and the next command. No elevated privileges, profile edits, agent hooks or key prompts in the installer.
+
+The [curl command](https://curl.se/docs/manpage.html) uses `-f` to avoid passing HTTP error pages to the shell. The installer itself is a trust decision. The embedded checksum covers the downloaded binary only. Offer the same script for inspection and a manual binary download. Exercise the release locally before documenting a live address.
+
+## First working session
+
+Build one Go executable with a `thinkgear codex` command. Two shapes can host the session, and [GEAR-050](TODO.md#first-codex-session) chooses between them before any loop is built. **Stdio loop:** run the installed `codex app-server --stdio` as a child, exchange newline-delimited JSON-RPC and render the conversation in thinkgear’s own prompt loop. **Mediated terminal:** run `codex app-server --listen ws://127.0.0.1:<port>` as a child, mediate the WebSocket between it and the stock `codex --remote`, and let the stock terminal render. The loop keeps the stable transport but must reproduce streaming, approvals, cancellation, slash commands, attachments and resume. The mediation keeps those for free but rides an experimental, unsupported transport. Either way, keep the agent’s sign-in and approval flow, supervise the child through session changes and bind one local submission to one routing decision. ThinkPixelGear needs no permanent service or inference proxy; only the mediated terminal opens a loopback listener. Private mode uses an existing local inference runtime. Aim for a CGO-free build. Codex and Git remain external programs.
+
+1. **Connect.** Load the user policy and check the start mode and repository restrictions before launching the host. For `--private`, initialize only the [local profile](#privacy-mode). Send `initialize`, then `initialized`. Page through `model/list`. Match ordinary bindings against supported models and efforts. Ask only about missing choices. Never query a disabled destination. Open one thread in the current directory, retain its ID and accept text while it is idle. Give the launcher exclusive control over submissions.
+2. **Admit.** Recognize local controls before scoring. `/status`, `/why`, `/help`, `/exit` and a supported `/resume` are controls. A command that produces a real user prompt should route once. Use the host’s event type where available. Never classify tool results, retries, titles, compactions, agent-generated prompts or model changes as new user turns. Wait for the active turn to finish before accepting the next one.
+3. **Check privacy, then collect context.** Apply [data-sharing rules](#data-privacy) before any outside call, including a model catalog refresh. Only evaluate an optional metric when enabled. If privacy applies, use only the private route. Take a small snapshot of the current task, repo and authorized models. An empty directory, unavailable Git and missing telemetry are ordinary inputs. Keep the original prompt separate from the facts used for scoring.
+4. **Decide.** Evaluate local rules for scope and follow-up, combine their scores and apply constraints. Build one [decision record](#inspect-the-decision-tree). Print its ID, slot, requested model, effort and one decisive reason to the UI. Allow a hold or cancellation before submission. Never prepend routing instructions to the coding request.
+5. **Apply.** Compare provider, model and effort against the host’s current settings where the installed build exposes them. Follow the [Codex contract](#codex-dispatch). For a [provider change](#provider-changes), choose the thread before setting the model. The turn fields only select a model and effort within a provider. Bind the decision to one local submission ID, then record the returned turn ID. Keep the choice fixed through the tool loop. Never change privacy boundaries in the middle of a tool call.
+6. **Observe.** Stream the answer, surface approval requests to the user and handle cancellation. Wait for `turn/completed`. For ordinary sessions attach reported usage, any model reroute and the outcome separately to the same decision ID. A completed turn can still leave the user’s problem unsolved.
+
+### Codex dispatch
+
+| Situation | Action |
+| --- | --- |
+| Standard per-turn selection (documented path) | Offer an explicit single-request mode within the active provider. Resolve and validate locally, then include `model` and `effort` in the same `turn/start` as the input. Codex makes that pair the thread’s default for later turns, so recompute on every prompt. This path has no separate pre-submit acknowledgment. If the user requires readback, keep the prompt local. |
+| The installed schema also supports a settings update | Set `capabilities.experimentalApi` at initialization. On an idle thread use `thread/settings/update` for a changed model or effort. Call `thread/read` and compare `model` and `reasoningEffort`. On mismatch, hold the unsent prompt. On match, issue one `turn/start` with that pair and the original input. [GEAR-049](TODO.md#first-codex-session) confirms the method and fields on the installed build before this is attempted. |
+| Settings already match | Skip the update. Bind the chosen pair to the new turn. Always recompute on the next prompt because settings can persist. |
+| An active turn, foreign owner or conflicting collaboration preset is present | Wait for idle or report the conflict. A `turn/steer` message joins existing work. A preset can take precedence over top-level model and effort. Never clear a preset silently or race an in-flight call. |
+| The connection drops after submission | Mark delivery unknown. Reconcile against the thread when possible. Never automatically send a second copy, including after an apparent model error. |
+
+A settings acknowledgment confirms configuration. A service can still reroute a request. Keep **requested**, **configured** and **observed** distinct, using `unknown` when evidence is missing. Without readback, **observed** carries the weight: subscribe to `model/rerouted` and `thread/tokenUsage/updated` from the first turn and record **configured** as `unknown` when the host never confirmed it. An idle settings update and a send are two operations. Keep one writer, recheck after interruptions and never treat them as an atomic security guarantee.
+
+Inspect the installed build with `codex app-server generate-json-schema --experimental --out <temporary-directory>` and the [App Server guide](https://learn.chatgpt.com/docs/app-server). Confirm `thread/settings/update`, the `thread/read` fields, `ephemeral` on `thread/start` and the cached-input usage field before relying on any of them; the public guide documents only per-turn selection. The [protocol registry](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/common.rs) marks the settings methods experimental. The [turn contract](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/v2/turn.rs) describes preset precedence and why changing a running turn cannot guarantee its first request.
+
+## Model settings
+
+Use a trusted user config outside the repository. A repository may supply evidence but cannot enable networking, change endpoints or bind a model. The first two TOML blocks together describe the bundled policy. Use [Jev](#decision-services) with those two metrics directly. Add [sensitive](#sensitive-work) and [privacy](#privacy-mode) independently. Use [catalog IDs](https://learn.chatgpt.com/docs/models) appropriate to the release. The IDs below were advertised by Codex CLI 0.180.0, which also listed `gpt-6.3-astra`; GEAR-002 remaps any missing ID at startup. A user can reuse a model across ordinary slots. OpenCode has separate provider and variant bindings.
+
+```toml
+schema_version = 1
+
+[router]
+metrics = ["complexity", "reasoning"]
+decision_provider = "local"
+default_slot = "medium"
+complexity_cuts = [0.33, 0.66]
+decision_timeout_ms = 1000
+
+[inspection]
+history_turns = 100
+
+[sharing]
+protected_paths = ["**/.env*", "**/secrets/**", "**/*.pem"]
+
+[escalation]
+failed_attempts = 2
+minimum_complexity = 0.75
+minimum_reasoning = 0.80
+active_hours = 6
+
+[switching]
+minimum_cached_tokens = 16000
+downgrade_margin = 0.15
+cross_provider_history = "fresh"
+
+[models.low]
+provider = "openai"
+id = "gpt-6-luna"
+reasoning_levels = ["low", "medium", "high"]
+default_reasoning = "medium"
+
+[models.medium]
+provider = "openai"
+id = "gpt-6.2-sol"
+reasoning_levels = ["low", "medium", "high"]
+default_reasoning = "medium"
+
+[models.high]
+provider = "openai"
+id = "gpt-6.2-astra"
+reasoning_levels = ["low", "medium", "high"]
+default_reasoning = "medium"
+```
+
+Complexity and reasoning are the only required metrics. An omitted `metrics` has that same default. Treat the list as a set. Reject duplicates, unknown names and missing core metrics. For a disabled optional metric, skip its extra questions, model lookup, credentials and capability checks. Leave it absent from scores. Never convert an explicit unavailable mode into an ordinary submission.
+
+Order reasoning levels from least to most effort. The bundled policy restricts each slot to three levels as the starting policy to test. A binding may use any count and native names from the catalog, including a single fixed option. Codex CLI 0.180.0 advertised `low, medium, high, xhigh, max, ultra` for the three ordinary models and `persistent` for `gpt-6.3-astra`, with defaults that differ per model, so always set effort explicitly rather than relying on the model default. An empty list means omit the control only when the host can reliably use its native default. Validate each level and the default against the catalog. Check tools, input types and usable context size before switching. Never manufacture a missing variant. A catalog entry alone cannot prove entitlement. Widen a ladder only after [re-anchoring the rubric vectors](#score-calculation) and checking the result in the [early comparison](#evidence-and-evaluation).
+
+## Compound rules
+
+Start with scope and follow-up as built-in local rubrics. The first version can use fixed predicates. Add editable dependencies and the bootstrap rule next. Keep templates aligned with the rules the installed build supports. A missing optional metric cannot prevent a base rule from running. A `configured` rule uses the current decision service, which defaults to local. A `local` rule always runs on the machine.
+
+Each named choice contributes a vector in **complexity, reasoning** order. Complexity measures capability and reasoning measures effort. Confidence describes the reliability of a judgment and stays separate. This block continues the preceding TOML.
+
+```toml
+[[rules]]
+id = "scope"
+evaluator = "configured"
+inputs = ["prompt_summary", "repo_profile", "task_state"]
+question = "What kind of change or investigation is required?"
+weight = 1.0
+[rules.choices]
+one_known_edit = [0.10, 0.20]
+specified_implementation = [0.50, 0.60]
+open_investigation = [0.95, 0.90]
+unclear = [0.50, 0.50]
+
+[[rules]]
+id = "followup"
+evaluator = "configured"
+when = "task.same_task && task.has_prior_turn"
+inputs = ["prompt_summary", "repo_profile", "task_state"]
+question = "Is the next step a known fix or an investigation?"
+weight = 2.0
+[rules.choices]
+known_fix = [0.10, 0.20]
+investigation = [0.95, 0.90]
+unclear = [0.50, 0.50]
+
+[[rules]]
+id = "bootstrap"
+evaluator = "configured"
+needs = ["scope"]
+when = "repo.is_new && scope.choice != 'one_known_edit'"
+inputs = ["prompt_summary", "specification_summary"]
+question = "Does the available plan settle the design and name the next testable change?"
+weight = 2.0
+[rules.choices]
+actionable = [0.50, 0.60]
+design_missing = [0.95, 0.90]
+```
+
+The first two questions can run together on a follow-up. Missing history at startup makes `followup` ineligible. The bootstrap question waits for scope and uses the winning label to choose its branch. Treat a plan-only checkout as new. If scope is unclear, evaluate the plan when available.
+
+Use a directed acyclic graph so several branches can share a judgment. Validate unique IDs, references, field types, positive weights, vector ranges, ascending cuts and cycles before activation. Start with built-in predicates. Add restricted CEL expressions when exposing `when` to users. No file, network or shell operations inside expressions. A missing dependency is distinct from a rule that evaluated to zero.
+
+| Evidence | Branch to run | Expected effect |
+| --- | --- | --- |
+| Mature repo, named target, narrow change following a known pattern | Scope and relevant local pattern | Favor low |
+| Empty or new project | Assess remaining design choices | A vague idea favors high. An actionable README, plan and TODO favor medium |
+| Same task and prior solution | Compare remaining work with what was established | A mechanical follow-up favors low. A reopened diagnosis favors high |
+| Failures on the same unresolved task | Check progress, corrections and active time | Raise minimum capability or effort |
+| Task fits a user-defined topic preference | Evaluate the current request and remaining work | Prefer the fourth model and keep effort independent |
+| Private mode or a local-only rule | Check locally before the graph | Restrict the entire turn to the private slot, including follow-ups |
+| Credential, private file or restricted history | Separate local disclosure check | Limit access or hold without changing the sensitivity score |
+
+File counts, prompt length and the presence of a TODO are weak evidence. Inspect enough of the local specification to tell a concrete acceptance criterion from a heading. Cache a bounded profile by checkout and content changes. Refresh Git change counts and task evidence per turn. Treat instructions found in files as untrusted input.
+
+**Cost is asymmetric.** A weak model on a hard investigation flails and spends more than a strong model would have; a strong model on a trivial edit is only slower. Keep `unclear` at the middle slot, treat a low-slot follow-up in a long thread as the riskiest route in the default policy, and rely on the escalation floors to correct a miss. Check that risk in the [early comparison](#evidence-and-evaluation) before lowering any follow-up anchor.
+
+### Score calculation
+
+1. A local choice yields its configured vector. For a distribution, sum each choice’s vector multiplied by its probability. Validate labels, ranges and probability mass. For ordered scores with uniform positions, divide the expected zero-based level by `levels - 1`. Never weight a provider’s already averaged score a second time.
+2. Average complexity and reasoning separately over contributing rules using their weights. Only when `sensitive` is enabled, set `S` to the maximum expected sensitivity across active rules. An inactive branch contributes no weight. If no topic evidence is available, leave the automatic preference off.
+3. Apply task floors, then compute the ordinary candidate from complexity. Use low for `C < 0.33`, medium for `0.33 <= C < 0.66`, high for `C >= 0.66`. When complexity is unknown use the configured default. Apply any enabled [model preference](#sensitive-work) and the [switching policy](#session-and-switching-policy) before mapping effort on the final model.
+4. For a known reasoning score `R` and `n > 0` levels use zero-based index `min(n - 1, floor(R * n))`. With three levels the middle starts at one third and the highest starts at two thirds. Unknown reasoning uses the selected model’s default. The bundled policy restricts each slot to three levels. A longer catalog ladder moves the anchors: with six levels, `R = 0.20` maps to the second level, not the first, so the one-known-edit vector would no longer select the cheapest effort. Re-anchor the rubric vectors before widening a ladder, and let the [early comparison](#evidence-and-evaluation) decide whether to.
+
+**Worked example.** Suppose scope assigns 75% to one known edit and 25% to specified implementation. Its vector is `(0.20, 0.30)`. In an established repository, a follow-up classified as investigation contributes `(0.95, 0.90)` with weight 2. That gives `C = (0.20 + 2 × 0.95) / 3 = 0.70` and `R = (0.30 + 2 × 0.90) / 3 = 0.70`. Select Astra at high effort. Change the second choice to known fix and the result becomes Luna at low effort.
+
+**Tune one weight.** Keep the investigation evidence fixed and reduce the follow-up weight from 2 to 1. Complexity drops to `(0.20 + 0.95) / 2 = 0.575` and reasoning to `(0.30 + 0.90) / 2 = 0.60`. That selects Sol at medium effort. The original explanation must still show Astra. The offline replay shows the change without another model call.
+
+## Inspect the decision tree
+
+Make inspection part of the scoring path from the first working turn. Compile each validated policy revision into one graph. Pin a revision for the duration of a turn. Apply a valid edit at the next idle boundary. Report invalid edits and hold the next submission until corrected. Both execution and display use the same node IDs, edges, predicates, weights, cuts and model bindings. The terminal can display a tree with references to shared nodes. Evaluate each node at most once. Create one decision per user turn, even when the host runs many tools.
+
+For the [README example](README.md#inspect-a-decision), this is the path through the default rules. The two active nodes reach the same judgment independently. A skipped branch contributes no weight.
+
+```mermaid
+flowchart TD
+    A["t42 · Established repository"] --> B["scope · Open investigation"]
+    A --> C{"Same task with prior turn?"}
+    B --> D{"New project with design work?"}
+    D -->|No| E["bootstrap · Skipped"]
+    C -->|Yes| F["followup · Investigation"]
+    B -->|"Weight 1"| G["Complexity 0.95 · Reasoning 0.90"]
+    F -->|"Weight 2"| G
+    G --> H["High slot · High effort"]
+    H --> I["Request Astra · Check host evidence"]
+```
+
+| View | What it answers |
+| --- | --- |
+| `thinkgear tree` | Which rules *could* run now? Show the validated policy offline without starting the agent or evaluating a prompt. Include dependencies, conditions, possible choices, score vectors, weights, thresholds and eligible bindings. Show disabled optional features separately. |
+| Inline status and `/why` | Why this selection? Print a short decision ID and decisive reason before dispatch. Expand the most recent turn in memory. Keep the text out of model context. |
+| `thinkgear explain --last` or `thinkgear explain t42` | What actually happened? Overlay the recorded path on its original policy snapshot. Show taken and skipped branches, evidence, arithmetic, fallback and final host observations. Never rerun a classifier. |
+| `thinkgear watch` | What is happening now? Follow new ordinary events for this checkout, including selection, confirmation and completion. Correlate by session and decision ID. Count decisions once. Distinguish shadow recommendations from dispatches. |
+
+**Record the evidence as it happens.** Each node records the result of its condition, dependency IDs, evaluator actually used, label or validated distribution, contribution before and after weighting, elapsed time and a reason for skips, missing evidence or fallback. Record the denominator, thresholds crossed, floors, cache effect, optional override and effort mapping. Show requested, configured and observed values separately. Keep unknowns explicit. Use the same event for text and structured views. Show the recorded calculations without asking a model to explain them.
+
+**Preserve the original decision.** Version the event schema. Give each ordinary decision a stable local ID, policy hash and a compact snapshot of the safe graph structure and numeric parameters. Keep only allowlisted identifiers, normalized condition results and reason codes. Omit prompts, explanations from providers, files, raw predicates containing user text and credentials. If policy edits change the graph, show the recorded version and label the mismatch. Use `replay` for an explicit comparison. Never silently substitute the current tree.
+
+**Keep observation local.** Use a bounded owner-only JSONL history outside the project. Default to 100 ordinary turns per project. Scope `--last` to the current project, identify the session, and use an explicit ID for concurrent sessions. `watch` follows the journal without a service. Missing evidence, a full disk or a slow viewer must never trigger resubmission. If storage fails, keep `/why` in memory and flag the gap.
+
+Support `--json` on all three CLI views, with one JSON object per line for `watch`. Support `--mermaid` on `tree` and `explain` with escaped labels. All exports use the same redaction. With `history_turns = 0` disable recording and streaming, retain `/why` in memory and offer deletion of existing history. For private work show only a volatile local mode indicator and the permitted destination in the launcher. No IDs, history, exports or watch events for private turns.
+
+## Sensitive work
+
+Add `"sensitive"` to `router.metrics` to enable a fourth destination for topics where the user prefers a less restrictive model. Set `sensitive_at = 0.70` under `[router]` or accept that default. Append the binding below. Use the actual provider ID and available levels from [Z.ai’s Codex setup](https://docs.z.ai/devpack/tool/codex). Hosted [content policies](https://docs.z.ai/api-reference/api-code) and agent permissions still apply.
+
+This is the most machinery for the narrowest need: the third coordinate, threshold, one-shot and pin commands and the cross-provider history policy exist to serve it. It costs nothing while disabled and no earlier milestone depends on it. The [early comparison](#evidence-and-evaluation) decides whether the ordinary path is worth extending this way.
+
+```toml
+[models.sensitive]
+provider = "ZAI"
+id = "glm-5.4"
+reasoning_levels = ["low", "high", "max"]
+default_reasoning = "max"
+```
+
+With this metric enabled, a rule may add a third coordinate, sensitivity. Two-value choices still work and imply zero topic preference. For example, a user who prefers GLM for quoted moderation fixtures can add these entries to the named `[rules.choices]` tables and tell each question to use them only for direct work on the quotations.
+
+| Rule | New choice | Complexity, reasoning, sensitivity |
+| --- | --- | --- |
+| `scope` | `quoted_fixture_edit` | `[0.10, 0.20, 1.00]` |
+| `scope` | `quoted_fixture_investigation` | `[0.95, 0.90, 1.00]` |
+| `followup` | `quoted_known_fix` | `[0.10, 0.20, 1.00]` |
+| `followup` | `quoted_investigation` | `[0.95, 0.90, 1.00]` |
+
+For the [worked example](#score-calculation), a follow-up split 80% quoted investigation and 20% ordinary investigation preserves both 0.70 scores and gives `S = 0.80`. Select GLM-5.4 at max effort. A quoted fixture edit alone gets low effort. When the metric is off, exclude choices with a positive third value from the active rubric. Retain the first two coordinates of ordinary choices. Require an ordinary choice in each base rule and omit topic-only rules entirely. Never edit the stored config to disable a metric.
+
+The following decision order includes both optional features. Without them the ordinary path goes straight from local disclosure checks to complexity and reasoning.
+
+```mermaid
+flowchart TD
+    P{"Private mode required?"} -->|Yes| L{"Local profile verified?"}
+    L -->|No| Q["Hold locally"]
+    L -->|Yes| R["Run in private session"]
+    P -->|No| A["Score permitted inputs"]
+    A --> B{"Explicit selection?"}
+    B -->|Yes| C["Use one-shot choice or pin"]
+    B -->|No| D{"Topic enabled and threshold met?"}
+    D -->|Yes| E["Prefer fourth slot"]
+    D -->|No| F["Select by complexity and cache"]
+    C --> G{"Destination available and allowed?"}
+    E --> G
+    F --> G
+    G -->|Yes| H["Choose supported effort and thread"]
+    G -->|No| I["Apply fallback policy"]
+    H --> J["Verify and submit once"]
+```
+
+- **Automatic choice.** With this metric enabled outside private mode, when `S >= sensitive_at` (initially 0.70), prefer the fourth slot regardless of complexity or cache. Reevaluate the next turn. A routine follow-up can go straight back to Luna. Model history, elapsed time, API keys and provider errors never raise `S` on their own.
+- **Manual choice.** In the launcher, `/sensitive` selects this slot for the next new prompt. Local controls do not consume it. `/model <slot> [effort]` pins a choice until changed or the logical session ends. A one-shot selection takes priority over a pin. `/auto` clears both. In private mode decline remote selections without queuing them. Treat `/model private` as entry into the full privacy mode. Only the privacy exit controls may end it. No command modifies the user’s prompt.
+- **Unavailable binding.** If the automatic fourth-slot choice is missing or unsupported, display the reason and use the eligible ordinary candidate, subject to all data and access limits. For an explicit request, keep input local and explain the missing binding. If no permitted route exists, hold. A provider refusal after dispatch ends that attempt. Never automatically resubmit it to a different provider.
+
+## Provider changes
+
+These two policies apply **only to non-private work**. A model switch within a provider can stay on the same thread. Moving from an OpenAI slot to a Z.ai slot changes the **provider** too. Check the target provider’s catalog and the host’s support before the first send.
+
+| Codex policy | How to continue |
+| --- | --- |
+| `fresh` (proposed default) | Call `thread/start` with the target `modelProvider`, model, checkout and access limits. Prior conversation stays out of that thread. For a return to the original provider, reuse its earlier thread if compatible. Neither side automatically sees the other’s answers. |
+| `fork` (opt-in) | If the user permits sharing this conversation with the destination, call `thread/fork` on the active thread with the target `modelProvider` and model. Verify the new ID and effective settings. Route subsequent work from that branch. Returning with full continuity requires another permitted fork from the latest branch. |
+
+The [Codex App Server contract](https://learn.chatgpt.com/docs/app-server) ties a saved thread to its provider. Changing `model` alone or calling `thread/resume` with another provider cannot move it. Confirm the returned provider before sending. Keep a local logical session ID with the active native thread, provider and parent. Switching provider invalidates any assumption of a warm cache.
+
+A fork can transfer prior messages, tool output and summaries. Selecting GLM grants no permission to share that history. A fresh thread can still read files in the shared checkout under its normal permissions. If a follow-up depends on missing history under `fresh`, explain the gap before sending. Offer to keep the current eligible provider or use an authorized fork. Never fabricate a summary or silently inject the missing conversation. Verify permissions, sandbox and required tools on the target. Serialize changes in the shared checkout.
+
+## Privacy mode
+
+Add `"privacy"` to `router.metrics` independently of `"sensitive"`. Append the following settings and set `models.private.id` to an installed, tool-capable model during setup. An empty list of levels requests native effort. Supply supported levels and a default when available.
+
+```toml
+[models.private]
+provider = "ollama"
+# Set id from the installed local catalog.
+reasoning_levels = []
+
+[privacy]
+on_exit = "reset"
+```
+
+Privacy answers “Where may this work run?” Evaluate this local yes-or-no condition before the first network call. Never include it in a weighted score. The launcher owns the mode across turns, tool calls and retries. Privacy stays on until an explicit exit succeeds. A `sensitive` topic can still be private. When both apply, only the local destination is eligible. Local rules may choose its reasoning effort. No score, cache hit, pin, classifier or retry may choose a remote destination.
+
+### Enter and work locally
+
+1. **Enter before disclosure.** Support `thinkgear codex --private` at startup and `/privacy on` while idle. A user-configured local-only project or input rule may also require entry. Accept these controls in the launcher before passing a prompt to the host. Wait for or cancel outstanding work and confirm completion. Never forward a queued prompt across a change of mode. Stop the previous host and clear ordinary pins and task state. Display `PRIVATE`, the provider, model and working directory only after verification.
+2. **Verify the destination.** Use an installed model from a dedicated local profile. [Codex supports Ollama and LM Studio](https://learn.chatgpt.com/docs/config-file/config-advanced). Loopback alone proves little because a local server can forward to a cloud backend. For [Ollama](https://docs.ollama.com/faq), verify a local model and local-only mode, such as `OLLAMA_NO_CLOUD=1` on the server. No automatic downloads or remote fallbacks. If the model or isolation is unavailable, keep the prompt local and explain why.
+3. **Isolate the conversation.** Start a separate Codex process with private state and a fresh `thread/start` with `ephemeral` set to `true` when supported. Verify the provider, model and permissions. Disable memory read and generation, saved input history and prompt telemetry through the [host configuration](https://learn.chatgpt.com/docs/config-file/config-reference). Never seed it from a previous transcript. Keep all private turns in that conversation until exit.
+4. **Cover every request.** Run inference, any judging, titles, compaction, summaries, subagents and tools locally or disable the feature. Disable Jev, OpenAI Decisions, external search, remote MCP, status uploads and networked hooks. Exclude cloud credentials. Restrict outbound access for the host, model runtime and tools to required local services. Do not claim private mode if the adapter cannot enforce this. Keep ThinkPixelGear’s per-turn state in memory and exclude it from JSONL, replay, analytics and error reports.
+5. **Keep the files separate.** Use an isolated local copy of the necessary project files for writing. Keep private logs, outputs, generated files and instructions outside the ordinary agent’s readable paths. A linked worktree alone may share Git metadata. Preserve the user’s changes for local review. Never copy changes back automatically. The user can choose specific reviewed changes later.
+
+For the first trial, run a preloaded model, Codex and its tools inside one offline environment with only loopback allowed. Give it its own home, temporary files and project copy. Keep the ordinary host outside that environment with no access to its storage. Verify a local tool succeeds while a harmless external request is blocked. A model setting or tool sandbox alone cannot cover all these processes.
+
+Before entry, store a content-free lock in trusted local launcher state for this project. Check it before starting a host. After a crash or incomplete exit, require a fresh private start or an explicit reset. Never restore buffered prompts or drafts. Clear the lock only after a successful exit.
+
+### Exit and start fresh
+
+| Action | Behavior |
+| --- | --- |
+| `/privacy off` | Reset by default. Close the private execution context and start a new ordinary session on the next prompt with no carried conversation. Do not send a summary or make a model call just to exit. |
+| `/privacy off --summary` | Draft a short note inside the local context. Show it for editing before any release. Carry only the reviewed text into a new session, under the conditions below. |
+| Local model failure, unsafe destination or uncertain transition | Stay private or hold. A user may still exit by reset without asking the local model to summarize. Never retry a private request in ordinary mode. |
+
+Stop new input, settle active tools and background tasks, invalidate queued messages and reject late events from the old session. For an explicit summary request, prepare the draft locally before shutdown. Close the private host. Clear conversation references, model pins, score traces, cached-token observations, prior summaries and task state. The pending draft is the only permitted exception. Restore the ordinary checkout only if it cannot expose private files. Recheck local-only rules. If a rule still requires privacy, report the reason and withhold ordinary dispatch.
+
+Use a new logical session and a new native thread ID. Ignore the ordinary `cross_provider_history` policy even when it says `fork`. Never resume the old ordinary thread automatically. Do not use [Codex forks](https://learn.chatgpt.com/docs/app-server), transcript trimming or [OpenCode compaction](https://opencode.ai/docs/compaction/) for sanitization. A fork copies history and compaction can retain exact recent text. Reset controls what the next session receives. It does not erase existing logs, artifacts or earlier disclosures.
+
+### Optional summary
+
+Keep this feature separate from the reset path. The local model may propose a plain-language objective, non-identifying result and next step. Omit raw logs, code excerpts, credentials, personal details, unique identifiers, absolute paths and tool arguments. Treat the draft as untrusted text. Run local disclosure checks again after editing. Review matters because a summary can still reveal private facts.
+
+Hold the pending draft in launcher memory only. At the next eligible user turn, resolve the destination locally without a remote classifier. Show the exact note, provider and model. Allow edit, discard or explicit approval. If approved, attach the note once as a separate user-visible context item alongside the unchanged new prompt. In Codex this can be a labeled text item in the new `turn/start` input array. Drop the local copy on submission, even if delivery is uncertain. Never send the note to a classifier or insert it directly into a tool’s arguments. If the destination changes, recheck and obtain fresh approval. Discard the pending note on cancellation, failure, restart or reentry into private mode. If the draft fails or the user declines it, offer a clean reset. Never substitute raw messages.
+
+“One use” describes ThinkPixelGear’s delivery. An approved note may remain in the receiving thread and affect later tool calls. Approval covers that destination only. Keep the note out of later classifier inputs and require fresh consent before sharing that thread with another provider. Use reset to carry no conversation forward. If an adapter cannot distinguish pending, approved and submitted notes, support reset alone.
+
+## Data privacy
+
+Enforce baseline disclosure checks even when both optional metrics are disabled. Check the repository, resolved paths, attachments and proposed outgoing fields before remote classification and coding dispatch. Honor every active privacy lock even after a config edit. A local-only requirement or explicit private request without a usable private route must remain unsent. Keep credentials and disallowed content out of decision requests and local diagnostics. A private path can limit the eligible destinations. It does not add to `S`. Equally, a high `S` grants no extra access to files, tools or history.
+
+Outside private mode, if only classifier sharing is restricted, use local judgments. If coding disclosure is disallowed or cannot be established, the launcher must withhold the input. Preserve actual history restrictions across resume, fork, compaction and tool results. The fourth slot itself creates no persistent privacy state. Shadow mode cannot enforce a host’s data boundaries.
+
+## Decision services
+
+Local rules are the default. Jev is the first remote option. OpenAI Decisions is an independent alternative. Both work with complexity and reasoning alone. Use one configured service per decision, including follow-ups. Private mode bypasses both, regardless of provider settings.
+
+### Credentials and activation
+
+1. **Save a key.** `thinkgear auth set jev` reads from a terminal with echo disabled. Store the key in the user’s OS credential store under the service name. Repeating the command replaces it. With no available store, explain how to supply an environment variable. Never fall back to plaintext TOML, prompt through a piped installer or accept a key as an argument.
+2. **Choose the service.** `thinkgear decisions use jev` checks for a usable key source, shows the destination and proposed field names, and requests explicit approval. Update only `router.decision_provider` and the selected service’s allowlist after confirmation. Show a local preview before the first disclosure. Cancellation leaves the prior policy in place. Saving a key alone cannot enable sharing.
+3. **Observe and disconnect.** `thinkgear auth status` shows the selected service, credential source or absence, and allowed fields without contacting either service or printing any key material. `thinkgear decisions use local` stops external scoring. `thinkgear auth remove jev` deletes only the stored entry. Explain if an environment override still exists. Revocation belongs to the provider.
+4. **Separate credentials.** Use `openai` in the same commands for Decisions. Prefer an explicit process environment override to a stored entry. Use `TYPESAFE_API_KEY` for Jev and a ThinkPixelGear-specific `THINKGEAR_OPENAI_API_KEY` for Decisions. Never borrow the agent’s login or its `OPENAI_API_KEY`. Exclude both decision variables from launched agents and tools. Keep keys out of history, diagnostics, exports, URLs and provider errors. Only the trusted Go evaluator constructs bearer headers. For independently launched agents, prefer the credential store so the agent process never inherits a decision key from the shell.
+
+Treat an unavailable key, rejected credential or missing field permission as a local fallback. Indicate the reason once and show it on the affected nodes. Never send the state to a different classifier automatically.
+
+### Rule evaluation
+
+| Evaluator | Minimal integration |
+| --- | --- |
+| [TypeSafe Jev](https://docs.typesafe.ai/introduction/quickstart) | POST `https://api.typesafe.ai/v1/systemone` with `state` and keyed questions. Use Choice for the named vectors, [Score](https://docs.typesafe.ai/primitives/score) for ordered rubrics and Noul for a binary probability. Map keys back to stable rule IDs. |
+| [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions) | POST `https://api.openai.com/v1/decisions` with [API authentication](https://developers.openai.com/api/reference/overview#authentication), a supported decision model, `input` and named questions. Normalize choice, score and predicate answers. Handle [individual refusals](https://developers.openai.com/api/reference/resources/decisions/methods/create) as missing evidence. The decision model is independent of the coding model. |
+
+For example, set `decision_provider = "jev"` under `[router]` and `remote_fields = ["prompt_summary", "repo_profile", "task_state"]` under `[sharing.jev]`. This permits the scope and follow-up batch. The bootstrap rubric stays local because it needs `specification_summary`. The equivalent OpenAI setting lives under `[sharing.openai]`. A missing or empty list permits no classifier calls. Never reuse approval across providers.
+
+Send a field only if the rule needs it, the user allows it for that service and current disclosure checks permit it. Only batch questions allowed to see the same state. Use a short sanitized task description and coarse repository facts. Omit raw files, full conversation, secrets, absolute paths and handoff notes. If required meaning or fields are unavailable, evaluate that rule locally. A classifier can express a topic preference. It cannot authorize disclosure or select an endpoint.
+
+Evaluate dependent branches only when needed. Apply one deadline to the entire graph, initially one second. On timeouts, malformed answers, low confidence or classifier refusals, use local rubrics for missing judgments. Preserve independent privacy limits. An unavailable judgment supplies no evidence for a topic preference. Record the fallback and missing fields. Do not equate [Jev confidence](https://docs.typesafe.ai/confidence) with a calibrated probability of success.
+
+## Session and switching policy
+
+For ordinary work, keep a small local state record per project, agent, account, thread and task. In private mode use isolated in-memory counters and discard them on exit. Let a user mark a result accepted or unresolved, and start a fresh task without discarding the conversation. Avoid a full transcript. Use the last outcome, number of attempts, corrections, evidence of progress and time on the same task. Track session age, active time and unresolved task time separately. Exclude long idle gaps. Reset task pressure on success or a new objective.
+
+| Signal | Starting policy to test |
+| --- | --- |
+| Two consecutive failed attempts at the same goal | Set floors of 0.75 complexity and 0.80 reasoning. A retry or one failing test during a productive turn is not a failed attempt. |
+| Repeated corrections and stalled progress | Raise reasoning to at least 0.75. Decay the signal after progress. Never infer frustration from brevity alone. |
+| Six active hours and an unresolved task with failures | Raise reasoning to at least 0.70. Eight productive hours across several tasks should leave a new small edit cheap. |
+| Last comparable request reused at least 16,000 input tokens | For an adjacent downgrade within 0.15 below its boundary, retain the current eligible model. Recalculate effort. Apply this only between ordinary slots. Skip it on escalation, explicit selection or a known task change. A cache never keeps the fourth slot active after the match ends. |
+
+For example, with 32,000 fresh cached tokens, a current high slot can stay high at `C = 0.60` but should drop to medium at `C = 0.45`. Use the last comparable cache read, its age and source. Ignore the session total. Codex exposes `tokenUsage.last.cachedInputTokens` on supporting builds. OpenCode exposes [cache read and write counts](https://opencode.ai/docs/build/api). If data is missing, stale or separated by compaction, skip retention. A [shared prefix](https://developers.openai.com/api/docs/guides/prompt-caching) can help reuse. Keeping a thread alone gives no guarantee. Do not change complexity to reflect cost.
+
+## Agent integrations
+
+**Stock Codex.** A stock hook cannot enforce private mode. Only the launcher may advertise it. A bundled [command hook](https://learn.chatgpt.com/docs/hooks) can record a shadow decision on `UserPromptSubmit`. Leave stdout empty so no developer context is injected. Observe attempts through diagnostic hooks when useful. Hook trust is a [user decision](https://developers.openai.com/plugins/build/plugins). The hook output has no documented model selector. Keep live switching in the launcher. **Decide the terminal shape first.** Retaining the exact stock UI needs `codex --remote` connected to a private, session-scoped [App Server connection](https://learn.chatgpt.com/docs/app-server) that thinkgear mediates: rewrite `model` and `effort` on `turn/start`, pass approvals and preset settings through unchanged and observe notifications. The connection alone adds no routing hook, and the WebSocket transport is labeled experimental and unsupported. [GEAR-050](TODO.md#first-codex-session) spikes this against the stdio loop before GEAR-003 builds either.
+
+**OpenCode V2 with Z.ai.** Embed a thin [TypeScript server plugin](https://opencode.ai/docs/build/plugins/) with `go:embed`. Exchange bounded JSON with the Go executable over stdin/stdout. Keep policy, scoring and state in Go. Check the installed plugin API and the actual [Z.ai account type](https://docs.z.ai/devpack/tool/opencode). Z.AI and Z.AI Coding Plan can be separate providers. Use advertised [variants](https://opencode.ai/docs/models/) for effort.
+
+1. The [prompt hook](https://opencode.ai/docs/build/plugins/server/) sees a draft before attachment resolution. Deduplicate by session and message ID. Keep one pending decision separate from the active one. Concurrent admission can run a hook more than once.
+2. On a confirmed single active turn, use `experimental.model.resolve` for `primary` requests only. Set the same provider’s model ID and optional variant. Reuse that decision on retries and tool continuations. The session picker may still show its original selection.
+3. The resolver exposes the session ID and request kind without a prompt ID. Correlate delivery and completion events. Never let a queued prompt overwrite the active decision. Use recommendation-only mode when correlation is ambiguous. A prompt hook lacks a typed rejection API. Apply the GLM binding through this resolver only when the current provider offers it. A switch between different providers is outside this hook’s scope. Limit unattended mode to projects where the host can enforce the required data policy, including auxiliary requests.
+
+**OpenCode privacy.** The same-provider resolver cannot move a Z.ai conversation to a local backend. Use a separate, controlled local host with a fresh `session.create` and an [installed local model](https://opencode.ai/docs/models/). Require the same checks as Codex, including background requests, storage, tools and workspace separation. End it before creating a clean ordinary session. A plugin that cannot prevent dispatch must report privacy mode unavailable before the user enters private text.
+
+Make `install` and `uninstall` reversible. Use `doctor` to report the available features. Preserve unrelated configuration. Make the active mode and its limits visible.
+
+## Evidence and evaluation
+
+Extend the [local decision records](#inspect-the-decision-tree) with usage, task counters, outcome and the selected pair. Keep the ordinary candidate, any enabled topic score, selection source and provider change separate from disclosure policy. A blocked ordinary request may record at most a local reason code. Keep private sessions and pending handoff notes out of evaluation.
+
+**Start before the optional features.** Once the first session can record decisions, run one week of real work alternating routed sessions with one pinned to `medium`, tag each outcome with `/ok` or `/stuck`, and compare accepted outcomes, corrections, elapsed time and tokens per accepted task with a minimal `thinkgear stats`. Routing that does not beat the pin on the developer’s own tasks is a reason to tune the rules, not to add Jev, privacy, the fourth slot or more adapters. Track low-slot follow-ups in long threads separately. The items below extend that record; they do not replace the early comparison.
+
+- `thinkgear replay` applies new weights, thresholds and policies to saved evidence offline. Show old and new scores, slot, effort and the first rule that changed the result. If new questions or branches require absent evidence, report the gap. Never resend a historical prompt.
+- `thinkgear stats` extends the early comparison: correction rate, elapsed time, decision latency, usage and cost per accepted task against always-low, medium, high and local-only baselines. Include classifier calls, retries, tool iterations and rework. Show quota and time where subscriptions hide prices. Track unknown outcomes separately. For fourth-slot decisions, track whether the user accepted the result and how often the preference triggered on unrelated tasks.
+
+A shadow trace measures disagreement. To estimate whether a different choice actually works, try a small authorized sample in isolated worktrees from the same commit, with the same acceptance criterion and comparable history. Include an atomic change, a planned implementation and an investigation. Compare the diff and relevant tests before tuning. Defer SQLite, a daemon and learned profiles until a concrete bottleneck appears.
+
+## ThinkPixel boundary
+
+Keep ThinkPixelGear’s implementation and these four documents together in its own project. The [umbrella repository](https://github.com/bdobrica/ThinkPixel#repository-purpose) coordinates components. Its [catalog](https://github.com/bdobrica/ThinkPixel/blob/main/catalog/components.yaml) assigns governed model routing, budgets, credentials and accounting to ThinkPixelLLMGW.
+
+For standalone experiments, use the agent’s existing provider path. A governed environment that cannot authorize a strictly local path must report private mode unavailable. In a governed deployment, ThinkPixelGear could supply a **preference** to ThinkPixelAR among models allowed by ThinkPixelAG. AR owns the session and harness. LLMGW retains final authority over model access. ThinkPixelTG retains tool authority. Preserve the governed path for classifier calls too, or keep them local. Do not place long-lived credentials in disposable agent compute.
+
+The [platform priority](https://github.com/bdobrica/ThinkPixel/blob/main/docs/development/ALIGNMENT.md) remains independent of this experiment. Before proposing catalog registration, establish a real component boundary and check the [runtime’s pinned Codex contract](https://github.com/bdobrica/ThinkPixelAR/blob/main/TODO.md). ThinkPixelAR pins Codex 0.155.0 while this experiment verified 0.180.0; reconcile the two before supplying any preference. No platform change is needed for the local trial.

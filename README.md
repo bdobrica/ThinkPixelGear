@@ -4,7 +4,7 @@
 
 Give your coding agent a task. ThinkPixelGear picks a model and reasoning level before each turn and shows which rules led to that choice. Inspect the full decision tree, watch decisions as you work or check whether the agent confirmed the requested model.
 
-ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. The catalog check below works today. The [first interactive Codex session](TODO.md#first-codex-session) and [installer and inspection tools](TODO.md#install-and-inspect) are planned.
+ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. The catalog check below works today. The [first interactive Codex session](TODO.md#first-codex-session) and [installer and inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
 
 ## Check the Codex catalog
 

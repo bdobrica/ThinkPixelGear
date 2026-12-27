@@ -4,16 +4,18 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 ## First Codex session
 
-**Milestone 1.** A developer opens a real checkout, gets a small edit, then asks an investigative follow-up in the same thread. Both routes are inspectable using only complexity and reasoning. See [first working session](PLAN.md#first-working-session) and [Codex dispatch](PLAN.md#codex-dispatch).
+**Milestone 1.** A developer opens a real checkout, gets a small edit, then asks an investigative follow-up in the same thread. Both routes are inspectable using only complexity and reasoning. See [first working session](PLAN.md#first-working-session) and [Codex dispatch](PLAN.md#codex-dispatch). The contract check and the terminal-shape spike come first; they decide how the loop is built.
 
 - [x] **GEAR-001** Connect `thinkgear codex` to the installed App Server over stdio. Initialize it, page through the model catalog and expose supported efforts. Verified with Codex CLI 0.180.0 and a protocol test that checks pagination and the absence of thread or turn requests.
+- [ ] **GEAR-049** Generate the installed App Server schema with `codex app-server generate-json-schema --experimental --out <temporary-directory>` on Codex CLI 0.180.0. Record whether `thread/settings/update` exists, which fields `thread/read` returns, whether `thread/start` accepts `ephemeral` and the cached-input usage field. Set the [dispatch](PLAN.md#codex-dispatch) path for GEAR-005 and GEAR-006 from the result. The public guide documents only per-turn selection.
+- [ ] **GEAR-050** Spike the [mediated terminal](PLAN.md#agent-integrations) for one day. Run `codex app-server --listen ws://127.0.0.1:<port>` under thinkgear, mediate the socket for `codex --remote`, rewrite `model` and `effort` on one `turn/start`, and observe `turn/completed`, one approval request and a collaboration preset. Weigh stock-UI fidelity against the experimental transport and compare with the stdio loop. Record the choice and its limits in PLAN. Build no scoring.
 - [ ] **GEAR-040** [Embed a default policy](PLAN.md#install-and-initialize). Add `config init` and `config path`. On first launch create the user file if absent. Verify the three ordinary bindings and two-value vectors load without any credential. A second initialization must preserve a custom weight.
 - [ ] **GEAR-002** Resolve the [ordinary slots](PLAN.md#model-settings) against the catalog and save any explicit remap. Verify one reused ID, a missing effort and an account with fewer than three models. Confirm disabled destinations cause no lookups or setup prompts.
-- [ ] **GEAR-003** Add the prompt loop, local controls and [disclosure checks](PLAN.md#data-privacy). Confirm `/status` and `/why` cause no model turn. Hold explicit requests for unconfigured sensitive or private routes. Try a dummy credential with both metrics disabled.
+- [ ] **GEAR-003** Add the prompt loop in the shape GEAR-050 chose, the local controls and [disclosure checks](PLAN.md#data-privacy). Confirm `/status` and `/why` cause no model turn. Hold explicit requests for unconfigured sensitive or private routes. Try a dummy credential with both metrics disabled.
 - [ ] **GEAR-004** Collect bounded repo facts and prior task state. Apply the built-in scope and follow-up rubrics in Go. Check the same short follow-up with a known resolution and with a still-unknown cause. Show the decisive rule, model and effort.
 - [ ] **GEAR-041** Show [the tree and the actual path](PLAN.md#inspect-the-decision-tree). Render built-in rules offline with `thinkgear tree`. Record the evaluated and skipped nodes and print a decision ID. Confirm `/why` expands the same numbers from memory without a second evaluation.
-- [ ] **GEAR-005** Create one idle thread and apply the chosen settings when needed. Compare readback before admission, including an effort-only change. Hold on mismatch. Confirm a repeated pair needs no settings write.
-- [ ] **GEAR-006** Offer standard single-request selection on builds without settings readback. Explain the confirmation limit and check that strict mode keeps input local when unavailable.
+- [ ] **GEAR-006** Create one idle thread and offer standard single-request selection on the documented path: include `model` and `effort` in the same `turn/start` as the input. Explain that there is no pre-submit acknowledgment and check that strict mode keeps input local when GEAR-049 found no settings update. Recompute on every prompt because the host keeps the pair as thread defaults.
+- [ ] **GEAR-005** On builds where GEAR-049 found `thread/settings/update`, apply the chosen settings when needed. Compare readback before admission, including an effort-only change. Hold on mismatch. Confirm a repeated pair needs no settings write. Skip and record the gap when the method is absent.
 - [ ] **GEAR-007** Submit one original input through `turn/start` and display the streamed answer. Preserve host approvals, handle cancellation and return to the prompt only at a terminal event. Check that one user turn with multiple tool calls has one routing decision.
 - [ ] **GEAR-008** Carry task state and host observations forward. Run the [README trial](README.md#try-a-codex-session) on an authorized live Codex session. Verify the first diff and the second answer against the repository. Compare the requested model with the evidence in `/why`.
 
@@ -37,9 +39,19 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 - [ ] **GEAR-045** Run install, first launch, routing, inspection and reinstall together. Verify the default path works without optional provider lookups. Compare the saved arithmetic with the actual routing result on an edit and an investigation. Review coverage of config preservation and redaction.
 - [ ] **GEAR-046** Close concrete gaps with a bad checksum, an interrupted download, a concurrent initialization, a full history directory or two active sessions. A failed upgrade must preserve the previous binary and policy. A failed viewer must never duplicate a prompt.
 
+## Measure early
+
+**Milestone 1C.** After the first session can record decisions, a developer can compare routing with a pinned baseline on a week of real work before funding any optional feature. See [evidence and evaluation](PLAN.md#evidence-and-evaluation).
+
+- [ ] **GEAR-051** Add `/model <slot> [effort]` as a pin for the three ordinary slots, and `/ok` and `/stuck` as local controls that tag the last recorded decision. A pinned turn records `selection source = pin` and the same usage fields as a routed one. Confirm neither control submits a prompt and that `/why` shows the pin.
+- [ ] **GEAR-052** Add a minimal `thinkgear stats` that groups recorded ordinary turns by selection source and outcome: count, corrections, elapsed time and tokens per accepted task. Read the JSONL only; no classifier, network or model call. Keep private turns out and track unknown outcomes separately.
+- [ ] **GEAR-053** Run one week of real work alternating routed sessions with one pinned to `medium`. Compare the groups. Check low-slot follow-ups in long threads for corrections. Record in PLAN whether to continue to Jev, privacy, the fourth slot and OpenCode, whether to widen the [effort ladder](PLAN.md#model-settings), and which weight to tune first.
+
+**Try it.** Pin `medium` for one session and route the next. Tag each accepted result with `/ok`. Run `thinkgear stats`. If routing does not beat the pin on accepted outcomes, tokens or time on your own tasks, stop and tune the rules before adding features.
+
 ## Connect Jev
 
-**Milestone 1C.** A developer who wants [Jev](README.md#add-jev) can use it with the original two metrics. The next two milestones are optional and independent of Jev. Keep the local disclosure checks in every path. See [decision services](PLAN.md#decision-services).
+**Milestone 1D.** A developer who wants [Jev](README.md#add-jev) can use it with the original two metrics. It follows the early comparison; build it when local rules misjudge real turns. The next two milestones are optional and independent of Jev. Keep the local disclosure checks in every path. See [decision services](PLAN.md#decision-services).
 
 - [ ] **GEAR-047** Add [credential management](PLAN.md#credentials-and-activation) with `thinkgear auth set jev`, `auth status` and `auth remove jev`. Check masked entry, replacement, environment precedence and a missing credential store. Verify a dummy key never appears in config, traces or child environments.
 - [ ] **GEAR-048** Add `thinkgear decisions use jev` and `decisions use local`. Check that storing a key makes no remote request. Show the proposed fields, decline once and confirm no change. Approve only the Jev fields and preserve unrelated config.
@@ -50,7 +62,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 ## Private sessions
 
-**Milestone 2A.** A developer who enables `privacy` alone can troubleshoot a log on a local model and return to a new ordinary session. Ship [reset](PLAN.md#exit-and-start-fresh) first. Add the [reviewed summary](PLAN.md#optional-summary) independently. Use synthetic data throughout the trial.
+**Milestone 2A.** A developer who enables `privacy` alone can troubleshoot a log on a local model and return to a new ordinary session. Ship [reset](PLAN.md#exit-and-start-fresh) first. Add the [reviewed summary](PLAN.md#optional-summary) independently. Use synthetic data throughout the trial. If `thinkgear doctor` reports private mode unavailable on the development machine, record the limitation and continue with 2B and Milestone 3.
 
 - [ ] **GEAR-034** Validate the [private profile](PLAN.md#enter-and-work-locally) with `thinkgear doctor` and at startup. Check a locally installed model, tools, restricted network access and isolated storage. Set a local lock before entering. Try an absent model and a cloud-backed alias on a loopback endpoint. Keep both requests unsent.
 - [ ] **GEAR-035** Support `thinkgear codex --private` and idle `/privacy on`. Open a fresh local host, conversation and isolated project copy. Try a short coding task and follow-up on an installed model. Verify no remote classifier, model, auxiliary or tool traffic. Confirm a private turn produces no watch event, saved explanation or export.
@@ -62,9 +74,9 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 ## Tune the decisions
 
-**Milestone 2B.** A user can choose GLM-5.4 by task topic with local or remote scoring. See [compound rules](PLAN.md#compound-rules) and [sensitive work](PLAN.md#sensitive-work).
+**Milestone 2B.** A user can choose GLM-5.4 by task topic with local or remote scoring. It follows the early comparison and no earlier milestone depends on it. See [compound rules](PLAN.md#compound-rules) and [sensitive work](PLAN.md#sensitive-work).
 
-- [ ] **GEAR-011** Implement the [fourth-slot preference](PLAN.md#sensitive-work), one-shot `/sensitive`, persistent `/model` and `/auto`. Add the optional third coordinate. Test both sides of the threshold with only `sensitive` enabled, then disable it and verify standard two-value scoring. A matching topic overrides cache preference, then an unrelated typo returns to ordinary routing. An unavailable explicit choice must stay unsent.
+- [ ] **GEAR-011** Extend the ordinary `/model` pin from GEAR-051 to the [fourth slot](PLAN.md#sensitive-work), add one-shot `/sensitive` and `/auto`, and add the optional third coordinate. Test both sides of the threshold with only `sensitive` enabled, then disable it and verify standard two-value scoring. A matching topic overrides cache preference, then an unrelated typo returns to ordinary routing. An unavailable explicit choice must stay unsent.
 - [ ] **GEAR-012** Support [provider changes](PLAN.md#provider-changes) for GLM-5.4 on a configured Codex Z.ai provider. Verify a fresh thread receives no earlier conversation. Exercise opt-in forks in both directions with harmless text. Verify the policy never allows a fork at a privacy boundary. Confirm the latest branch, effort, approval policy and sandbox before submission.
 
 **Try it.** Enable only `sensitive` and try the [GLM examples](README.md#when-to-prefer-glm-54). Check the selected slot and effort independently. Turn the option off and confirm the original two-metric tree returns.
@@ -79,7 +91,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 **Milestone 3.** A developer can resume, understand an escalation, compare switch costs and observe the stock CLI without changing its choices. See [session policy](PLAN.md#session-and-switching-policy), [agent integrations](PLAN.md#agent-integrations) and [evaluation](PLAN.md#evidence-and-evaluation).
 
 - [ ] **GEAR-018** Persist minimal ordinary task state. Add explicit session resume and task reset. Reject private thread IDs. Restore provider, active branch, data permissions and task state. Reevaluate the next topic independently. A second checkout cannot inherit a pending choice.
-- [ ] **GEAR-019** Let the user mark an outcome. Track failed attempts, corrections, progress and active task time. Apply configurable floors and decay. Compare a productive eight-hour session with an unresolved task after two failed approaches.
+- [ ] **GEAR-019** Use the GEAR-051 outcome tags to track failed attempts, corrections, progress and active task time. Apply configurable floors and decay. Compare a productive eight-hour session with an unresolved task after two failed approaches.
 - [ ] **GEAR-020** Read the last comparable cache observations and implement the downgrade rule. Check a near-boundary downgrade with fresh, missing and stale data. A required upgrade must still occur.
 - [ ] **GEAR-021** Embed a reversible, recommendation-only Codex hook. Support `thinkgear install codex` and `thinkgear uninstall codex`. Check the trusted hook leaves stdout empty, makes no model change and preserves other hooks. Suppress duplicate scoring inside the launcher. Label shadow recommendations clearly in watch and explain.
 - [ ] **GEAR-022** Implement OpenAI Decisions behind the same rule contract. Check `auth set openai` and `decisions use openai` with separate credentials and fresh field approval. Try an authorized ordinary example, map names and score scales, then exercise a per-question refusal locally. Never retry by silently changing services.
@@ -105,10 +117,10 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 ## Measure whether routing helps
 
-**Milestone 5.** A user can change a policy offline and decide whether switching improved real tasks. See [evidence and evaluation](PLAN.md#evidence-and-evaluation) and the [ThinkPixel boundary](PLAN.md#thinkpixel-boundary).
+**Milestone 5.** A user can change a policy offline and decide whether switching improved real tasks, extending the [early comparison](#measure-early) with offline replay and controlled samples. See [evidence and evaluation](PLAN.md#evidence-and-evaluation) and the [ThinkPixel boundary](PLAN.md#thinkpixel-boundary).
 
 - [ ] **GEAR-029** Add `thinkgear replay` for offline policy changes. Reproduce the [weight change](PLAN.md#score-calculation) from high to medium while keeping the original explanation intact. Mark missing branches unevaluable. Verify no classifier, inference or tool request occurs.
-- [ ] **GEAR-030** Add `thinkgear stats` and summarize accepted, corrected, abandoned and unknown outcomes. Include decision latency, switch frequency, cache reads and time or cost per accepted task. Count fourth-slot selections separately from blocked ordinary requests. Exclude all private sessions.
+- [ ] **GEAR-030** Extend `thinkgear stats` with decision latency, switch frequency, cache reads and time or cost per accepted task against always-low, medium, high and local-only baselines. Include classifier calls, retries, tool iterations and rework. Show quota and time where subscriptions hide prices. Summarize accepted, corrected, abandoned and unknown outcomes. Count fourth-slot selections separately from blocked ordinary requests. Exclude all private sessions.
 - [ ] **GEAR-031** Compare a small authorized sample of atomic, specified and exploratory work in isolated worktrees. Hold the starting commit and acceptance criteria fixed. Compare fixed slots, local routing and an enabled semantic policy. Keep shadow disagreements separate from measured outcomes.
 - [ ] **GEAR-032** Run the final combined workflow across the available adapters and offline analysis. Review coverage of admission correlation, variant mapping and replay. Repeat the marker trial with each supported private adapter and inspect local traces for leakage. Build the Go executable with CGO disabled on the target machine and check the embedded adapters.
 - [ ] **GEAR-033** Close the remaining gaps in duplicate admission, cancellation, absent variants and cross-provider rejection with focused cases. Record only reproducible setup and material limitations in user-facing docs.

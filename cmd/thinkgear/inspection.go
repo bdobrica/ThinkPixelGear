@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 )
 
 func printTree(out io.Writer, explicitPath string) error {
@@ -27,13 +28,32 @@ func printTree(out io.Writer, explicitPath string) error {
 	}
 
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "Configured routing tree (local)")
+	if p.Router.DecisionProvider == "jev" {
+		fmt.Fprintln(table, "Configured routing tree (Jev with local fallback)")
+		fields := strings.Join(p.Sharing.Jev.RemoteFields, ", ")
+		if fields == "" {
+			fields = "none"
+		}
+		fmt.Fprintf(table, "Jev allowed fields · %s\n", fields)
+	} else {
+		fmt.Fprintln(table, "Configured routing tree (local)")
+	}
 	for _, rule := range p.rubrics.rules {
 		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.id, ruleCondition(rule.when), rule.weight)
 		if len(rule.needs) > 0 {
 			fmt.Fprintf(table, "    Needs %s\n", strings.Join(rule.needs, ", "))
 		}
 		fmt.Fprintf(table, "    Inputs %s\n", strings.Join(rule.inputs, ", "))
+		if p.Router.DecisionProvider == "jev" {
+			evaluator := "local"
+			if rule.configured {
+				evaluator = "Jev when eligible"
+				if field := rule.missingJevField(p.Sharing.Jev.RemoteFields); field != "" {
+					evaluator = "local · Jev field not approved · " + field
+				}
+			}
+			fmt.Fprintf(table, "    Evaluator · %s\n", evaluator)
+		}
 		for _, label := range slices.Sorted(maps.Keys(rule.choices)) {
 			vector := rule.choices[label]
 			fmt.Fprintf(table, "    %s\tC=%g R=%g", label, vector[0], vector[1])
@@ -103,6 +123,17 @@ func (d routeDecision) explain() string {
 		if step.evidence != "" {
 			fmt.Fprintf(&out, " · %s", step.evidence)
 		}
+		if step.judgment != nil {
+			fmt.Fprintf(&out, " · evaluator Jev · confidence %.6g", step.judgment.confidence)
+			for _, label := range localRuleSpecs[step.id].choices {
+				fmt.Fprintf(&out, " · P(%s)=%.6g", label, step.judgment.probabilities[label])
+			}
+		} else if step.classifierFallback != "" {
+			fmt.Fprintf(&out, " · evaluator local (%s)", step.classifierFallback)
+		}
+	}
+	if d.classifierCalls > 0 {
+		fmt.Fprintf(&out, "\n  Jev requests · %d · latency %s", d.classifierCalls, d.classifierTime.Round(time.Microsecond))
 	}
 	if d.weight == 0 {
 		fmt.Fprint(&out, "\n  C=unknown · R=unknown · total weight 0")

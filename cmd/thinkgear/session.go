@@ -3,13 +3,16 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -27,6 +30,7 @@ type promptSession struct {
 	setupOrdinary             func(policy) error
 	policyPath                string
 	currentPolicy             policy
+	jevClient                 *http.Client
 	specifications            specificationCache
 	bindings                  ordinaryBindings
 	catalog                   []catalogModel
@@ -235,7 +239,10 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
 
-	recommendation, nextTask := current.rubrics.evaluate(input, s.disclosure.repoFacts(&s.specifications), s.task, s.bindings)
+	recommendation, nextTask, err := s.evaluatePrompt(current, input, out)
+	if err != nil {
+		return err
+	}
 	reason = s.selectRoute(&recommendation, current.Models.Sensitive, pin, source)
 	s.lastDecision = recommendation
 	s.nextDecisionID++
@@ -293,6 +300,21 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	s.task = nextTask
 	_, err = fmt.Fprintln(out, decision.turn)
 	return err
+}
+
+func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writer) (routeDecision, taskState, error) {
+	repo := s.disclosure.repoFacts(&s.specifications)
+	if current.Router.DecisionProvider != "jev" {
+		decision, next := current.rubrics.evaluate(input, repo, s.task, s.bindings)
+		return decision, next, nil
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(current.Router.DecisionTimeoutMS)*time.Millisecond)
+	defer cancel()
+	jev := newJevEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.jevClient)
+	decision, next := current.rubrics.evaluateWithJev(input, repo, s.task, s.bindings, jev)
+	return decision, next, jev.err
 }
 
 func (s *promptSession) reloadPolicy() (policy, error) {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/pelletier/go-toml/v2"
@@ -171,6 +172,8 @@ func writeInitialPolicy(path string) error {
 func decodePolicy(data []byte) (policy, error) {
 	var p policy
 	p.Router.SensitiveAt = 0.70
+	p.Router.DecisionProvider = "local"
+	p.Router.DecisionTimeoutMS = 1000
 	p.Switching.CrossProviderHistory = "fresh"
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
 		var unknown *toml.StrictMissingError
@@ -188,6 +191,9 @@ func decodePolicy(data []byte) (policy, error) {
 	}
 	if p.SchemaVersion != 1 {
 		return p, errors.New("schema_version must be 1")
+	}
+	if err := p.validateDecisionPolicy(); err != nil {
+		return p, err
 	}
 	if !slices.Contains([]string{"fresh", "fork"}, p.Switching.CrossProviderHistory) {
 		return p, errors.New("switching.cross_provider_history must be fresh or fork")
@@ -297,6 +303,27 @@ func decodePolicy(data []byte) (policy, error) {
 	}
 	p.source = data
 	return p, nil
+}
+
+func (p policy) validateDecisionPolicy() error {
+	switch p.Router.DecisionProvider {
+	case "local", "jev", "openai":
+	default:
+		return errors.New("router.decision_provider must be local, jev or openai")
+	}
+	if p.Router.DecisionProvider == "jev" {
+		ms := int64(p.Router.DecisionTimeoutMS)
+		if ms <= 0 || ms > math.MaxInt64/int64(time.Millisecond) {
+			return errors.New("router.decision_timeout_ms must be a positive duration in milliseconds")
+		}
+	}
+	for i, field := range p.Sharing.Jev.RemoteFields {
+		if !slices.Contains([]string{"prompt_summary", "repo_profile", "task_state", "specification_summary"}, field) ||
+			slices.Contains(p.Sharing.Jev.RemoteFields[:i], field) {
+			return errors.New("sharing.jev.remote_fields contains an unknown or duplicate field")
+		}
+	}
+	return nil
 }
 
 func validScore(score float64) bool {

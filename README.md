@@ -89,17 +89,21 @@ Ordinary history stays local and omits prompts, file contents and keys. Set `his
 
 ## Add Jev
 
-To use Jev for eligible judgments, get a key from the [TypeSafe console](https://console.typesafe.ai). The [setup steps](TODO.md#connect-jev) work independently of both optional metrics. Run these commands separately from installation.
+Jev can score eligible rules with complexity and reasoning alone. The evaluator currently uses `TYPESAFE_API_KEY` from the launcher's environment. Get a key from the [TypeSafe console](https://console.typesafe.ai) and provide it through your usual secret environment setup.
 
-```sh
-thinkgear auth set jev
-thinkgear decisions use jev
-thinkgear auth status
+To approve the three fields used by scope and follow-up, edit the trusted config shown by `thinkgear config path`. Keep that file outside the checkout. Set `decision_provider` in the existing `[router]` table and add a separate `[sharing.jev]` table.
+
+```toml
+[router]
+decision_provider = "jev"
+
+[sharing.jev]
+remote_fields = ["prompt_summary", "repo_profile", "task_state"]
 ```
 
-Paste the key at the hidden prompt. The first command saves it in the operating system’s credential store. The second shows the proposed fields and asks permission to share them. The third reports the credential source and allowed fields without revealing the key. On a machine without a credential store, supply `TYPESAFE_API_KEY` through your environment and skip the first command. Keep keys out of the command line and TOML.
+Run `thinkgear config validate`, then open `thinkgear codex` and ask an ordinary coding question and a same-task follow-up. Before each Jev request, the launcher shows the destination, rule IDs and outgoing state. The state contains coarse local facts about the request, checkout and task. `/why` reports each distribution, its weighted contribution and the time spent waiting for Jev. Set `decision_provider = "local"` to stop classifier calls on the next prompt. An unavailable key or field leaves local scoring available.
 
-For OpenAI Decisions, substitute `openai` for `jev` in the first two commands. The optional environment override is `THINKGEAR_OPENAI_API_KEY`. Use `thinkgear decisions use local` to stop external classification and `thinkgear auth remove jev` to forget the saved key. A missing key or timeout leaves local routing available. Check `/why` to see which rules ran locally and why.
+Keep credentials out of TOML and command arguments. The [Jev checklist](TODO.md#connect-jev) tracks the planned credential-store and activation commands. [OpenAI Decisions](PLAN.md#decision-services) is a planned alternative.
 
 ## Choose optional metrics
 

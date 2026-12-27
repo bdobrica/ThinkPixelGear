@@ -129,6 +129,7 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		singleRequest:    command == "codex --single-request",
 		policyPath:       path,
 		currentPolicy:    p,
+		jevClient:        jevHTTPClient,
 		cwd:              cwd,
 	}
 	defer session.closeOrdinary()

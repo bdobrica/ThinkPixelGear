@@ -20,6 +20,7 @@ const (
 
 type localRule struct {
 	id               string
+	configured       bool
 	weight           float64
 	choices          map[string][3]float64
 	inputs, needs    []string
@@ -33,6 +34,7 @@ type localRubrics struct {
 	defaultSlot int
 	topic       *topicPolicy
 	rules       []localRule // Dependencies precede their consumers.
+	waves       [][]int     // Indices into rules, grouped by dependency depth.
 }
 
 var localRuleSpecs = map[string]struct {
@@ -112,6 +114,18 @@ func compileLocalRubrics(cuts [2]float64, defaultSlot int, rules []rulePolicy, t
 			return localRubrics{}, err
 		}
 	}
+	depth := make(map[string]int, len(graph.rules))
+	for i, rule := range graph.rules {
+		level := 0
+		for _, dep := range rule.needs {
+			level = max(level, depth[dep]+1)
+		}
+		depth[rule.id] = level
+		if level == len(graph.waves) {
+			graph.waves = append(graph.waves, nil)
+		}
+		graph.waves[level] = append(graph.waves[level], i)
+	}
 	return graph, nil
 }
 
@@ -152,7 +166,7 @@ func compileLocalRule(rule rulePolicy, sensitive bool) (localRule, error) {
 		when = spec.when
 	}
 	result := localRule{
-		id: rule.ID, weight: rule.Weight, inputs: inputs, needs: needs,
+		id: rule.ID, configured: rule.Evaluator != "local", weight: rule.Weight, inputs: inputs, needs: needs,
 		when: when, defaultCondition: when == spec.when,
 		choices: make(map[string][3]float64, len(spec.choices)),
 	}

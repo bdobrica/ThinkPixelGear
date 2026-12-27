@@ -6,6 +6,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 )
 
 type taskResolution uint8
@@ -34,6 +36,8 @@ type ruleResult struct {
 	weight              float64
 	scores              [2]float64
 	sensitivity         *float64
+	judgment            *choiceJudgment
+	classifierFallback  string
 }
 
 type routeDecision struct {
@@ -57,6 +61,8 @@ type routeDecision struct {
 	configured      modelSettings
 	settingsChanged bool
 	turn            hostTurn
+	classifierCalls int
+	classifierTime  time.Duration
 }
 
 type topicPolicy struct {
@@ -119,6 +125,10 @@ func scopeChoice(text string, repo repoFacts) string {
 }
 
 func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, models ordinaryBindings) (routeDecision, taskState) {
+	return r.evaluateWithJev(prompt, repo, prior, models, nil)
+}
+
+func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskState, models ordinaryBindings, jev *jevEvaluation) (routeDecision, taskState) {
 	text := strings.ToLower(strings.TrimSpace(prompt))
 	scope := scopeChoice(text, repo)
 	sameTask := continuationText.MatchString(text)
@@ -138,59 +148,121 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 	if !repo.profileMissing {
 		facts["repo.is_new"] = repo.isNew
 	}
-	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, 0, len(r.rules))}
+	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, len(r.rules))}
 	topicMatch := false
 	if r.topic != nil {
 		decision.topicThreshold = &r.topic.threshold
 		topicMatch = r.topic.phrases != nil && r.topic.phrases.MatchString(strings.Join(strings.Fields(prompt), " "))
 	}
+	if repo.specification != nil {
+		repo.specification = sync.OnceValue(repo.specification)
+	}
+	state := make(map[string]any)
+	stateValue := func(field string) any {
+		if _, ok := state[field]; !ok {
+			state[field] = jevState(field, text, repo, prior, sameTask)
+		}
+		return state[field]
+	}
+	for _, wave := range r.waves {
+		for _, i := range wave {
+			rule := r.rules[i]
+			decision.path[i] = ruleResult{
+				id: rule.id, needs: rule.needs, when: rule.when, weight: rule.weight,
+				skipped: rule.skipReason(facts, repo, prior),
+			}
+		}
+		if jev != nil {
+			jev.evaluateWave(r.rules, wave, decision.path, stateValue)
+		}
+		for _, i := range wave {
+			rule, step := r.rules[i], &decision.path[i]
+			if step.skipped != "" {
+				continue
+			}
+			if step.judgment != nil {
+				step.choice = step.judgment.choice
+			} else {
+				step.choice, step.evidence = localChoice(rule.id, scope, next, repo)
+			}
+			// Dependencies test the winning ordinary label before topic mapping.
+			facts[rule.id+".choice"] = step.choice
+			step.applyVectors(rule, topicMatch)
+		}
+	}
 	var decisive ruleResult
-	for _, rule := range r.rules {
-		step := ruleResult{id: rule.id, needs: rule.needs, when: rule.when, weight: rule.weight}
-		step.skipped = rule.skipReason(facts, repo, prior)
+	for _, step := range decision.path {
 		if step.skipped != "" {
-			decision.path = append(decision.path, step)
 			continue
 		}
-		switch rule.id {
-		case "scope":
-			step.choice = scope
-		case "followup":
-			step.choice = "unclear"
-			switch next.resolution {
-			case knownFix:
-				step.choice = "known_fix"
-			case openInvestigation:
-				step.choice = "investigation"
-			}
-		case "bootstrap":
-			step.choice, step.evidence = repo.bootstrapChoice()
-		}
-		// Topic variants change the vector while dependencies keep testing
-		// the ordinary rubric label.
-		facts[rule.id+".choice"] = step.choice
-		vector := rule.choices[step.choice]
-		if topicMatch {
-			label := localRuleSpecs[rule.id].topicChoices[step.choice]
-			if topicVector, ok := rule.choices[label]; ok {
-				step.choice, vector = label, topicVector
-				step.sensitivity = &vector[2]
-			}
-		}
-		step.scores = [2]float64{vector[0], vector[1]}
 		if step.sensitivity != nil && (decision.topicResult.sensitivity == nil ||
 			*step.sensitivity > *decision.topicResult.sensitivity) {
 			decision.topicResult = step
 		}
-		decision.path = append(decision.path, step)
 		if decisive.id == "" || step.choice != "unclear" &&
 			(decisive.choice == "unclear" || step.weight >= decisive.weight) {
 			decisive = step
 		}
 	}
+	if jev != nil {
+		decision.classifierCalls, decision.classifierTime = jev.calls, jev.elapsed
+	}
 	decision.routeChoice = routeChoice{rule: decisive.id, choice: decisive.choice}
 	decision.selectModel(models, r.defaultSlot)
 	return decision, next
+}
+
+func localChoice(id, scope string, next taskState, repo repoFacts) (string, string) {
+	switch id {
+	case "scope":
+		return scope, ""
+	case "followup":
+		switch next.resolution {
+		case knownFix:
+			return "known_fix", ""
+		case openInvestigation:
+			return "investigation", ""
+		default:
+			return "unclear", ""
+		}
+	default:
+		return repo.bootstrapChoice()
+	}
+}
+
+func (s *ruleResult) applyVectors(rule localRule, topicMatch bool) {
+	mapped := func(label string) (string, [3]float64, bool) {
+		alias := localRuleSpecs[rule.id].topicChoices[label]
+		if vector, ok := rule.choices[alias]; topicMatch && ok {
+			return alias, vector, true
+		}
+		return label, rule.choices[label], false
+	}
+	label, vector, topic := mapped(s.choice)
+	s.choice = label
+	if s.judgment == nil {
+		s.scores = [2]float64{vector[0], vector[1]}
+		if topic {
+			s.sensitivity = &vector[2]
+		}
+		return
+	}
+	var sensitivity float64
+	for _, label := range localRuleSpecs[rule.id].choices {
+		probability := s.judgment.probabilities[label]
+		_, vector, topic := mapped(label)
+		s.scores[0] += probability * vector[0]
+		s.scores[1] += probability * vector[1]
+		if topic && probability > 0 {
+			sensitivity += probability * vector[2]
+			s.sensitivity = &sensitivity
+		}
+	}
+	// Normalization can leave one last rounding error at an endpoint.
+	s.scores[0], s.scores[1] = min(s.scores[0], 1), min(s.scores[1], 1)
+	if s.sensitivity != nil {
+		sensitivity = min(sensitivity, 1)
+	}
 }
 
 func (r localRule) skipReason(facts map[string]any, repo repoFacts, prior taskState) string {

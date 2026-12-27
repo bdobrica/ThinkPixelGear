@@ -104,7 +104,7 @@ Order reasoning levels from least to most effort. The bundled policy restricts e
 
 ## Compound rules
 
-Scope, follow-up and bootstrap use built-in local rubrics with weights and named vectors from TOML. A custom rule list requires scope, follow-up and their ordinary choice labels. Include bootstrap to use its rubric. An omitted rule list or omitted complexity cuts use the bundled values. `thinkgear config validate` checks the same policy offline without writing the file. The launcher checks edits before each ordinary prompt and holds input if the policy is invalid. A missing optional metric cannot prevent a base rule from running. Both `configured` and `local` currently evaluate locally. The planned decision services apply to `configured` rules.
+Scope, follow-up and bootstrap use built-in local rubrics with weights and named vectors from TOML. A custom rule list requires scope, follow-up and their ordinary choice labels. Include bootstrap to use its rubric. An omitted rule list or omitted complexity cuts use the bundled values. `thinkgear config validate` checks the same policy offline without writing the file. The launcher checks edits before each ordinary prompt and holds input if the policy is invalid. A missing optional metric cannot prevent a base rule from running. A `configured` rule uses Jev when enabled and eligible. A `local` rule always uses its built-in rubric.
 
 Each named choice contributes a vector in **complexity, reasoning** order. Complexity measures capability and reasoning measures effort. Confidence describes the reliability of a judgment and stays separate. This block continues the preceding TOML.
 
@@ -338,6 +338,8 @@ Local rules are the default. Jev is the first remote option. OpenAI Decisions is
 
 ### Credentials and activation
 
+The Jev evaluator accepts the environment override and explicit TOML approval in a user config outside the checkout. The following CLI workflow is planned.
+
 1. **Save a key.** `thinkgear auth set jev` reads from a terminal with echo disabled. Store the key in the user’s OS credential store under the service name. Repeating the command replaces it. With no available store, explain how to supply an environment variable. Never fall back to plaintext TOML, prompt through a piped installer or accept a key as an argument.
 2. **Choose the service.** `thinkgear decisions use jev` checks for a usable key source, shows the destination and proposed field names, and requests explicit approval. Update only `router.decision_provider` and the selected service’s allowlist after confirmation. Show a local preview before the first disclosure. Cancellation leaves the prior policy in place. Saving a key alone cannot enable sharing.
 3. **Observe and disconnect.** `thinkgear auth status` shows the selected service, credential source or absence, and allowed fields without contacting either service or printing any key material. `thinkgear decisions use local` stops external scoring. `thinkgear auth remove jev` deletes only the stored entry. Explain if an environment override still exists. Revocation belongs to the provider.
@@ -355,6 +357,8 @@ Treat an unavailable key, rejected credential or missing field permission as a l
 For example, set `decision_provider = "jev"` under `[router]` and `remote_fields = ["prompt_summary", "repo_profile", "task_state"]` under `[sharing.jev]`. This permits the scope and follow-up batch. The bootstrap rubric stays local because it needs `specification_summary`. The equivalent OpenAI setting lives under `[sharing.openai]`. A missing or empty list permits no classifier calls. Never reuse approval across providers.
 
 Send a field only if the rule needs it, the user allows it for that service and current disclosure checks permit it. Only batch questions allowed to see the same state. Use a short sanitized task description and coarse repository facts. Omit raw files, full conversation, secrets, absolute paths and handoff notes. If required meaning or fields are unavailable, evaluate that rule locally. A classifier can express a topic preference. It cannot authorize disclosure or select an endpoint.
+
+For Jev, `prompt_summary` consists of fixed local indicators such as whether the prompt asks for an investigation or identifies a known fix. `repo_profile` reports whether the checkout is new. `task_state` reports whether the request is a follow-up and can include the coarse resolution of that task. `specification_summary` contains only the design and acceptance findings. The batch preview shows the exact state and the rule IDs. Jev answers the ordinary choice labels. Any topic variants still require a local phrase match. The explanation captures the validated probabilities, expected vectors and total request latency without storing the outgoing state.
 
 Evaluate dependent branches only when needed. Apply one deadline to the entire graph, initially one second. On timeouts, malformed answers, low confidence or classifier refusals, use local rubrics for missing judgments. Preserve independent privacy limits. An unavailable judgment supplies no evidence for a topic preference. Record the fallback and missing fields. Do not equate [Jev confidence](https://docs.typesafe.ai/confidence) with a calibrated probability of success.
 

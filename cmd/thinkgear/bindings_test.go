@@ -30,7 +30,7 @@ func TestOrdinarySlotSetupWithTwoModels(t *testing.T) {
 	// only a model ID and can reuse the low slot's model.
 	input := strings.NewReader("invented\nlow native-max\nlow\n" + p.Models.Low.ID + "\n")
 	var output, prompts bytes.Buffer
-	if _, err := configureOrdinarySlots(path, p, models, bufio.NewScanner(input), &output, &prompts); err != nil {
+	if _, err := configureOrdinarySlots(path, &p, models, bufio.NewScanner(input), &output, &prompts); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"medium slot:", "high slot:", "Effort ladder", "Default effort", "Choose from the advertised options."} {
@@ -65,7 +65,7 @@ default_reasoning = 'low'`), 1)
 	}
 
 	prompts.Reset()
-	if _, err := configureOrdinarySlots(path, loaded, models, bufio.NewScanner(strings.NewReader("")), io.Discard, &prompts); err != nil || prompts.Len() != 0 {
+	if _, err := configureOrdinarySlots(path, &loaded, models, bufio.NewScanner(strings.NewReader("")), io.Discard, &prompts); err != nil || prompts.Len() != 0 {
 		t.Fatalf("relaunch prompted after successful remap: %q, %v", &prompts, err)
 	}
 }
@@ -78,7 +78,7 @@ func TestCanceledSetupDiscardsEarlierSelections(t *testing.T) {
 	}
 	models := []catalogModel{testCatalogModel(p.Models.Low.ID, "low", "low", "medium", "high")}
 	input := strings.NewReader(p.Models.Low.ID + "\n\n")
-	if _, err := configureOrdinarySlots(path, p, models, bufio.NewScanner(input), io.Discard, io.Discard); err == nil || err.Error() != "slot setup canceled" {
+	if _, err := configureOrdinarySlots(path, &p, models, bufio.NewScanner(input), io.Discard, io.Discard); err == nil || err.Error() != "slot setup canceled" {
 		t.Fatalf("unexpected cancellation result: %v", err)
 	}
 	data, err := os.ReadFile(path)
@@ -110,7 +110,7 @@ default_reasoning = "high"
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := p.Models
+	next := p.Models.ordinaryBindings
 	next.Low.ID, next.Low.DefaultReasoning = "same-new", "low"
 	next.Medium.ID, next.Medium.DefaultReasoning = "same-new", "medium"
 	next.High.ReasoningLevels = []string{"high"}

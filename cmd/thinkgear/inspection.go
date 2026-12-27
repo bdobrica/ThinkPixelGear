@@ -12,10 +12,6 @@ import (
 )
 
 func printTree(out io.Writer, explicitPath string) error {
-	rubrics, err := bundledRubrics()
-	if err != nil {
-		return err
-	}
 	path, err := configPath(explicitPath)
 	if err != nil {
 		return err
@@ -23,28 +19,27 @@ func printTree(out io.Writer, explicitPath string) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) && explicitPath == "" {
 		data = defaultPolicy
-	} else if err != nil {
-		return fmt.Errorf("read config: %w", err)
+		err = nil
 	}
-	p, err := decodePolicy(data)
+	p, err := decodePolicyFile(path, data, err)
 	if err != nil {
-		return fmt.Errorf("config %s: %w", path, err)
+		return err
 	}
 
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "Built-in routing tree (local)")
-	for _, rule := range []rulePolicy{rubrics.scope, rubrics.followup} {
+	fmt.Fprintln(table, "Configured routing tree (local)")
+	for _, rule := range []localRule{p.rubrics.scope, p.rubrics.followup} {
 		condition := "always"
-		if rule.ID == rubrics.followup.ID {
+		if rule.id == p.rubrics.followup.id {
 			condition = followupCondition
 		}
-		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.ID, condition, rule.Weight)
-		for _, label := range slices.Sorted(maps.Keys(rule.Choices)) {
-			vector := rule.Choices[label]
+		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.id, condition, rule.weight)
+		for _, label := range slices.Sorted(maps.Keys(rule.choices)) {
+			vector := rule.choices[label]
 			fmt.Fprintf(table, "    %s\tC=%g R=%g\n", label, vector[0], vector[1])
 		}
 	}
-	fmt.Fprintln(table, cutSummary(rubrics.cuts))
+	fmt.Fprintln(table, cutSummary(p.rubrics.cuts))
 	for i, binding := range p.Models.inOrder() {
 		efforts := strings.Join(binding.ReasoningLevels, ", ")
 		if efforts == "" {

@@ -16,7 +16,7 @@ type modelEfforts struct {
 	nativeDefault string
 }
 
-func configureOrdinarySlots(path string, p policy, models []catalogModel, input *bufio.Scanner, out, prompts io.Writer) (ordinaryBindings, error) {
+func configureOrdinarySlots(path string, p *policy, models []catalogModel, input *bufio.Scanner, out, prompts io.Writer) (ordinaryBindings, error) {
 	catalog := make(map[string]modelEfforts)
 	for _, model := range models {
 		var levels []string
@@ -37,7 +37,7 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 	}
 	ids := slices.Sorted(maps.Keys(catalog))
 
-	resolved := p.Models
+	resolved := p.Models.ordinaryBindings
 	for i, binding := range resolved.inOrder() {
 		slot := ordinarySlots[i]
 		if _, found := catalog[binding.ID]; !found {
@@ -85,11 +85,12 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 		}
 	}
 
-	saved, err := saveBindingChanges(path, p, resolved)
+	saved, err := saveBindingChanges(path, *p, resolved)
 	if err != nil {
 		return ordinaryBindings{}, err
 	}
 	if saved {
+		p.Models.ordinaryBindings = resolved
 		if _, err := fmt.Fprintf(out, "Saved ordinary slot remaps to %s\n", path); err != nil {
 			return ordinaryBindings{}, err
 		}

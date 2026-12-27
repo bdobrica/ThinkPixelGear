@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -58,6 +59,90 @@ func TestConfigCommandsPreserveUserPolicy(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(after, edited) {
 		t.Fatalf("reinitialize changed config contents: %v", err)
+	}
+}
+
+func TestConfigValidateIsOfflineAndReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", dir)
+	var out, diagnostics bytes.Buffer
+	if code := run([]string{"config", "validate"}, &out, &diagnostics); code != 1 || out.Len() != 0 {
+		t.Fatalf("validation with missing config returned %d, output %q, diagnostics %q", code, &out, &diagnostics)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "thinkgear")); !os.IsNotExist(err) {
+		t.Fatalf("validation created a config directory: %v", err)
+	}
+
+	path := filepath.Join(dir, "custom.toml")
+	edited := bytes.Replace(defaultPolicy, []byte("weight = 2.0"), []byte("weight = 1.0 # custom follow-up"), 1)
+	args := []string{"--config", path, "config", "validate"}
+	for _, trial := range []struct {
+		data []byte
+		code int
+	}{
+		{edited, 0},
+		{append(bytes.Clone(edited), []byte("\n[unexpected]\nvalue = 'synthetic-private-marker'\n")...), 1},
+	} {
+		if err := os.WriteFile(path, trial.data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		diagnostics.Reset()
+		if code := run(args, &out, &diagnostics); code != trial.code {
+			t.Fatalf("validation returned %d, want %d. Output %q, diagnostics %q", code, trial.code, &out, &diagnostics)
+		}
+		if trial.code == 0 && !strings.Contains(out.String(), path) ||
+			trial.code != 0 && (!strings.Contains(diagnostics.String(), "unknown TOML field at line") ||
+				strings.Contains(diagnostics.String(), "synthetic-private-marker")) {
+			t.Fatalf("unexpected validation output %q, diagnostics %q", &out, &diagnostics)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(after, trial.data) {
+			t.Fatalf("validation changed config contents: %v", err)
+		}
+	}
+}
+
+func TestPolicyRejectsInvalidRoutingConfig(t *testing.T) {
+	const cuts = "complexity_cuts = [0.33, 0.66]"
+	const anchor = "one_known_edit = [0.10, 0.20]"
+	for _, trial := range []struct {
+		name, from, to, diagnostic string
+	}{
+		{"unknown router field", cuts, "complexity_cut = [0.33, 0.66]", "unknown TOML field at line"},
+		{"unknown rule field", "weight = 1.0", "weights = 1.0", "unknown TOML field at line"},
+		{"unknown nested field", "provider = \"openai\"", "provider = \"openai\"\napi_key = 'private'", "unknown TOML field at line"},
+		{"wrong type", cuts, "complexity_cuts = '0.33, 0.66'", "invalid TOML at line"},
+		{"empty cuts", cuts, "complexity_cuts = []", "router.complexity_cuts"},
+		{"extra cut", cuts, "complexity_cuts = [0.25, 0.5, 0.75]", "router.complexity_cuts"},
+		{"reversed cuts", cuts, "complexity_cuts = [0.66, 0.33]", "router.complexity_cuts"},
+		{"equal cuts", cuts, "complexity_cuts = [0.33, 0.33]", "router.complexity_cuts"},
+		{"endpoint cut", cuts, "complexity_cuts = [0.33, 1.0]", "router.complexity_cuts"},
+		{"NaN cut", cuts, "complexity_cuts = [nan, 0.66]", "router.complexity_cuts"},
+		{"infinite threshold", cuts, cuts + "\nsensitive_at = inf", "router.sensitive_at"},
+		{"wrong vector size", anchor, "one_known_edit = [0.10]", "wrong number of scores"},
+		{"too many coordinates", anchor, "one_known_edit = [0.10, 0.20, 0.30, 0.40]", "wrong number of scores"},
+		{"invalid vector score", anchor, "one_known_edit = [0.10, -0.20]", "score outside [0, 1]"},
+		{"NaN vector score", anchor, "one_known_edit = [nan, 0.20]", "score outside [0, 1]"},
+		{"positive sensitive base choice", anchor, "one_known_edit = [0.10, 0.20, 1.0]", "ordinary vector for one_known_edit"},
+		{"missing choice", anchor, "simple_edit = [0.10, 0.20]", "ordinary vector for one_known_edit"},
+		{"missing scope", "id = \"scope\"", "id = \"other\"", "rules must include scope"},
+		{"duplicate ID", "id = \"followup\"", "id = \"scope\"", "unique, nonempty id"},
+		{"zero weight", "weight = 1.0", "weight = 0", "weight must be finite and positive"},
+		{"negative weight", "weight = 1.0", "weight = -1", "weight must be finite and positive"},
+		{"infinite weight", "weight = 1.0", "weight = inf", "weight must be finite and positive"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			data := bytes.Replace(defaultPolicy, []byte(trial.from), []byte(trial.to), 1)
+			if _, err := decodePolicy(data); err == nil || !strings.Contains(err.Error(), trial.diagnostic) {
+				t.Fatalf("validation returned %v, want %q", err, trial.diagnostic)
+			}
+		})
+	}
+	largeWeights := strings.NewReplacer("weight = 1.0", "weight = 1.7e308", "weight = 2.0", "weight = 1.7e308")
+	if _, err := decodePolicy([]byte(largeWeights.Replace(string(defaultPolicy)))); err == nil || !strings.Contains(err.Error(), "weights must have a finite sum") {
+		t.Fatalf("validation of overflowing weights returned %v", err)
 	}
 }
 

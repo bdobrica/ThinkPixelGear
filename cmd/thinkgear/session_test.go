@@ -146,17 +146,35 @@ func TestTreeRunsOffline(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "thinkgear")); !os.IsNotExist(err) {
 		t.Fatalf("tree initialized user config: %v", err)
 	}
+	path := filepath.Join(dir, "custom.toml")
+	edits := strings.NewReplacer(
+		"weight = 2.0", "weight = 1.5",
+		"one_known_edit = [0.10, 0.20]", "one_known_edit = [0.25, 0.40, 0.0]\nquoted_fixture_edit = [0.10, 0.20, 1.0]",
+		"complexity_cuts = [0.33, 0.66]", "complexity_cuts = [0.25, 0.75]",
+	)
+	if err := os.WriteFile(path, []byte(edits.Replace(string(defaultPolicy))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runCommand("tree", path, strings.NewReader(""), &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"followup · same task with a prior turn · weight 1.5", "C=0.25 R=0.4", "medium [0.25, 0.75) · high >= 0.75"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("missing %q from configured tree", line)
+		}
+	}
+	if strings.Contains(out.String(), "quoted_fixture_edit") {
+		t.Fatalf("disabled choice appeared in configured tree: %s", &out)
+	}
 }
 
 func TestFollowupUsesPriorTask(t *testing.T) {
-	rubrics, err := bundledRubrics()
-	if err != nil {
-		t.Fatal(err)
-	}
 	policy, err := decodePolicy(defaultPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
+	rubrics, models := policy.rubrics, policy.Models.ordinaryBindings
 	repo := repoFacts{readme: true}
 	for _, trial := range []struct {
 		prompt   string
@@ -166,12 +184,12 @@ func TestFollowupUsesPriorTask(t *testing.T) {
 		{"Change the documented flag from 10 to 30.", "low", "known_fix"},
 		{"Investigate why the timeout is ignored.", "high", "investigation"},
 	} {
-		_, prior := rubrics.evaluate(trial.prompt, repo, taskState{}, policy.Models)
-		decision, _ := rubrics.evaluate("Keep going.", repo, prior, policy.Models)
+		_, prior := rubrics.evaluate(trial.prompt, repo, taskState{}, models)
+		decision, _ := rubrics.evaluate("Keep going.", repo, prior, models)
 		if decision.slot != trial.slot || decision.rule != "followup" || decision.choice != trial.followup {
 			t.Errorf("same-task continuation after %q: got %s, want %s via %s", trial.prompt, decision.String(), trial.slot, trial.followup)
 		}
-		decision, _ = rubrics.evaluate("Add a new flag in cli.go.", repo, prior, policy.Models)
+		decision, _ = rubrics.evaluate("Add a new flag in cli.go.", repo, prior, models)
 		if decision.path[1].skipped != "no same-task cue" {
 			t.Errorf("new objective after %q: %s", trial.prompt, decision.explain())
 		}

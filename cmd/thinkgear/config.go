@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,25 +31,65 @@ type ordinaryBindings struct {
 	High   modelBinding `toml:"high"`
 }
 
+type modelPolicy struct {
+	ordinaryBindings
+	Sensitive modelBinding `toml:"sensitive"`
+	Private   modelBinding `toml:"private"`
+}
+
+type serviceSharing struct {
+	RemoteFields []string `toml:"remote_fields"`
+}
+
 type sharingPolicy struct {
-	ProtectedPaths []string `toml:"protected_paths"`
+	ProtectedPaths []string       `toml:"protected_paths"`
+	Jev            serviceSharing `toml:"jev"`
+	OpenAI         serviceSharing `toml:"openai"`
 }
 
 type rulePolicy struct {
-	ID      string               `toml:"id"`
-	Weight  float64              `toml:"weight"`
-	Choices map[string][]float64 `toml:"choices"`
+	ID        string               `toml:"id"`
+	Evaluator string               `toml:"evaluator"`
+	Needs     []string             `toml:"needs"`
+	When      string               `toml:"when"`
+	Inputs    []string             `toml:"inputs"`
+	Question  string               `toml:"question"`
+	Weight    float64              `toml:"weight"`
+	Choices   map[string][]float64 `toml:"choices"`
 }
 
 type policy struct {
 	source        []byte
+	rubrics       localRubrics
 	SchemaVersion int `toml:"schema_version"`
 	Router        struct {
-		Metrics []string `toml:"metrics"`
+		Metrics           []string  `toml:"metrics"`
+		ComplexityCuts    []float64 `toml:"complexity_cuts"`
+		SensitiveAt       float64   `toml:"sensitive_at"`
+		DefaultSlot       string    `toml:"default_slot"`
+		DecisionProvider  string    `toml:"decision_provider"`
+		DecisionTimeoutMS int       `toml:"decision_timeout_ms"`
 	} `toml:"router"`
-	Models  ordinaryBindings `toml:"models"`
-	Sharing sharingPolicy    `toml:"sharing"`
-	Rules   []rulePolicy     `toml:"rules"`
+	Models     modelPolicy   `toml:"models"`
+	Sharing    sharingPolicy `toml:"sharing"`
+	Rules      []rulePolicy  `toml:"rules"`
+	Inspection struct {
+		HistoryTurns int `toml:"history_turns"`
+	} `toml:"inspection"`
+	Escalation struct {
+		FailedAttempts    int     `toml:"failed_attempts"`
+		MinimumComplexity float64 `toml:"minimum_complexity"`
+		MinimumReasoning  float64 `toml:"minimum_reasoning"`
+		ActiveHours       float64 `toml:"active_hours"`
+	} `toml:"escalation"`
+	Switching struct {
+		MinimumCachedTokens  int     `toml:"minimum_cached_tokens"`
+		DowngradeMargin      float64 `toml:"downgrade_margin"`
+		CrossProviderHistory string  `toml:"cross_provider_history"`
+	} `toml:"switching"`
+	Privacy struct {
+		OnExit string `toml:"on_exit"`
+	} `toml:"privacy"`
 }
 
 var ordinarySlots = [...]string{"low", "medium", "high"}
@@ -85,6 +127,15 @@ func initializePolicy(path string) (policy, error) {
 		}
 		data, err = os.ReadFile(path)
 	}
+	return decodePolicyFile(path, data, err)
+}
+
+func readPolicy(path string) (policy, error) {
+	data, err := os.ReadFile(path)
+	return decodePolicyFile(path, data, err)
+}
+
+func decodePolicyFile(path string, data []byte, err error) (policy, error) {
 	if err != nil {
 		return policy{}, fmt.Errorf("read config: %w", err)
 	}
@@ -118,13 +169,19 @@ func writeInitialPolicy(path string) error {
 
 func decodePolicy(data []byte) (policy, error) {
 	var p policy
-	if err := toml.Unmarshal(data, &p); err != nil {
+	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
+		var unknown *toml.StrictMissingError
+		if errors.As(err, &unknown) && len(unknown.Errors) > 0 {
+			// A key or value in an invalid policy may contain private text.
+			line, column := unknown.Errors[0].Position()
+			return policy{}, fmt.Errorf("unknown TOML field at line %d, column %d", line, column)
+		}
 		var decodeErr *toml.DecodeError
 		if errors.As(err, &decodeErr) {
 			line, column := decodeErr.Position()
-			return p, fmt.Errorf("invalid TOML at line %d, column %d", line, column)
+			return policy{}, fmt.Errorf("invalid TOML at line %d, column %d", line, column)
 		}
-		return p, errors.New("invalid TOML policy")
+		return policy{}, errors.New("invalid TOML policy")
 	}
 	if p.SchemaVersion != 1 {
 		return p, errors.New("schema_version must be 1")
@@ -142,34 +199,83 @@ func decodePolicy(data []byte) (policy, error) {
 	if !seen["complexity"] || !seen["reasoning"] {
 		return p, errors.New("router.metrics must include complexity and reasoning")
 	}
-	if p.Sharing.ProtectedPaths == nil {
-		var defaults struct {
-			Sharing sharingPolicy `toml:"sharing"`
-		}
+	if p.Sharing.ProtectedPaths == nil || p.Router.ComplexityCuts == nil || p.Rules == nil {
+		var defaults policy
 		if err := toml.Unmarshal(defaultPolicy, &defaults); err != nil {
-			return p, errors.New("invalid bundled sharing policy")
+			return p, errors.New("invalid bundled policy")
 		}
-		p.Sharing = defaults.Sharing
+		if p.Sharing.ProtectedPaths == nil {
+			p.Sharing.ProtectedPaths = defaults.Sharing.ProtectedPaths
+		}
+		if p.Router.ComplexityCuts == nil {
+			p.Router.ComplexityCuts = defaults.Router.ComplexityCuts
+		}
+		if p.Rules == nil {
+			p.Rules = defaults.Rules
+		}
+	}
+	if _, err := protectedPathPatterns(p.Sharing.ProtectedPaths); err != nil {
+		return p, err
 	}
 	for i, binding := range p.Models.inOrder() {
 		if err := validateBinding(*binding); err != nil {
 			return p, fmt.Errorf("models.%s.%w", ordinarySlots[i], err)
 		}
 	}
+	cuts := p.Router.ComplexityCuts
+	if len(cuts) != 2 || !(0 < cuts[0] && cuts[0] < cuts[1] && cuts[1] < 1) {
+		return p, errors.New("router.complexity_cuts must contain two increasing scores strictly between 0 and 1")
+	}
+	for _, field := range []struct {
+		name  string
+		value float64
+	}{
+		{"router.sensitive_at", p.Router.SensitiveAt},
+		{"escalation.minimum_complexity", p.Escalation.MinimumComplexity},
+		{"escalation.minimum_reasoning", p.Escalation.MinimumReasoning},
+		{"switching.downgrade_margin", p.Switching.DowngradeMargin},
+	} {
+		if !validScore(field.value) {
+			return p, fmt.Errorf("%s must be in [0, 1]", field.name)
+		}
+	}
+	rules := make(map[string]rulePolicy, len(p.Rules))
 	for i, rule := range p.Rules {
-		for _, vector := range rule.Choices {
-			if len(vector) != 2 && !(seen["sensitive"] && len(vector) == 3) {
+		if !validBindingValue(rule.ID) || rules[rule.ID].ID != "" {
+			return p, fmt.Errorf("rules entry %d must have a unique, nonempty id", i+1)
+		}
+		if !(rule.Weight > 0) || math.IsInf(rule.Weight, 0) {
+			return p, fmt.Errorf("rules entry %d weight must be finite and positive", i+1)
+		}
+		if len(rule.Choices) == 0 {
+			return p, fmt.Errorf("rules entry %d must have named choices", i+1)
+		}
+		for label, vector := range rule.Choices {
+			if !validBindingValue(label) {
+				return p, fmt.Errorf("rules entry %d must have nonempty choice names", i+1)
+			}
+			if len(vector) != 2 && len(vector) != 3 {
 				return p, fmt.Errorf("rules entry %d has a choice with the wrong number of scores", i+1)
 			}
 			for _, score := range vector {
-				if !(score >= 0 && score <= 1) {
+				if !validScore(score) {
 					return p, fmt.Errorf("rules entry %d has a choice score outside [0, 1]", i+1)
 				}
 			}
 		}
+		rules[rule.ID] = rule
+	}
+	var err error
+	p.rubrics, err = compileLocalRubrics([2]float64(cuts), rules)
+	if err != nil {
+		return p, err
 	}
 	p.source = data
 	return p, nil
+}
+
+func validScore(score float64) bool {
+	return 0 <= score && score <= 1
 }
 
 func validateBinding(binding modelBinding) error {

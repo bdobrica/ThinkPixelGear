@@ -105,24 +105,59 @@ done
 	if err := os.WriteFile("codex", []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range []string{"codex", "codex --single-request"} {
-		t.Run(command, func(t *testing.T) {
+	for _, trial := range []struct {
+		name, command string
+		editPolicy    bool
+	}{
+		{"strict", "codex", false},
+		{"single request", "codex --single-request", false},
+		{"edit policy between turns", "codex", true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
 			if err := os.WriteFile("rpc.log", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "thinkgear.toml")
+			if err := os.WriteFile(path, defaultPolicy, 0600); err != nil {
 				t.Fatal(err)
 			}
 			const first = "  Change the documented flag from 10 to 30.  "
 			const second = "Investigate why that flag is ignored. The cause is still unknown."
-			input := strings.NewReader(first + "\n/approve 1\n/approve 1\n/decline 2\n/why\n" + second + "\n/cancel\n/status\n/why\n/exit\n")
+			firstTurn := strings.NewReader(first + "\n/approve 1\n/approve 1\n/decline 2\n/why\n")
+			secondTurn := second + "\n/cancel\n/status\n/why\n/exit\n"
+			input := io.MultiReader(firstTurn, strings.NewReader(secondTurn))
+			model, effort := "gpt-6.2-astra", "high"
+			followupExplanation := "followup · investigation · weight 2"
+			if trial.editPolicy {
+				const cuts = "complexity_cuts = [0.33, 0.66]"
+				invalid := strings.Replace(string(defaultPolicy), cuts, "complexity_cuts = [0.7, 0.3]", 1)
+				edits := strings.NewReplacer(
+					cuts, "complexity_cuts = [0.33, 0.70]",
+					"open_investigation = [0.95, 0.90]", "open_investigation = [0.80, 0.80]",
+					"\ninvestigation = [0.95, 0.90]", "\ninvestigation = [0.35, 0.40]",
+					"weight = 2.0", "weight = 1.0",
+				)
+				input = io.MultiReader(firstTurn,
+					inputAfterPolicyEdit(path, invalid, "Keep going.\n/why\n"),
+					inputAfterPolicyEdit(path, edits.Replace(string(defaultPolicy)), secondTurn),
+				)
+				model, effort = "gpt-6.2-sol", "medium"
+				followupExplanation = "followup · investigation · weight 1 · C=0.35 R=0.4\n  C=1.15 / 2 = 0.575 · R=1.2 / 2 = 0.6"
+			}
 			var out, diagnostics bytes.Buffer
-			if err := runCommand(command, filepath.Join(dir, "thinkgear.toml"), input, &out, &diagnostics); err != nil {
+			if err := runCommand(trial.command, path, input, &out, &diagnostics); err != nil {
 				t.Fatal(err)
+			}
+			if trial.editPolicy && (!strings.Contains(out.String(), "router.complexity_cuts must contain two increasing scores") ||
+				strings.Count(out.String(), "Decision t1 · low slot") != 2 || !strings.Contains(out.String(), "high >= 0.7")) {
+				t.Fatalf("expected invalid edit hold, original decision and revised cuts: %s", &out)
 			}
 			for _, text := range []string{
 				"Streamed ", "answer.", "Run \"printf one\"", "update \"README.md\"",
 				"Codex turn turn-1 · completed.\nthinkgear> Decision t1",
 				"Codex turn turn-2 · interrupted.\nthinkgear> Ordinary session. Codex thread fixture-thread is idle.",
 				"Decision t2", "Cancellation requested",
-				"followup · investigation · weight 2",
+				followupExplanation,
 				"Observed · gpt-6.2-sol (Codex reported a reroute from gpt-6-luna; effort unknown)\n  Latest token usage · 101 input (80 cached) · 15 output",
 				"Observed · unknown\n  Latest token usage · 23 input (0 cached) · 7 output",
 			} {
@@ -169,18 +204,18 @@ done
 			}
 			want := []turnStartParams{
 				{ThreadID: "fixture-thread", Model: "gpt-6-luna", Effort: "low", Input: [1]textInput{{Type: "text", Text: first}}},
-				{ThreadID: "fixture-thread", Model: "gpt-6.2-astra", Effort: "high", Input: [1]textInput{{Type: "text", Text: second}}},
+				{ThreadID: "fixture-thread", Model: model, Effort: effort, Input: [1]textInput{{Type: "text", Text: second}}},
 			}
 			if !slices.Equal(submitted, want) || !slices.Equal(approvals, []string{`"cmd"={"decision":"accept"}`, `43={"decision":"decline"}`}) {
 				t.Fatalf("submitted %+v with approvals %v", submitted, approvals)
 			}
 			prefix := []string{"initialize", "initialized", "model/list", "thread/start"}
 			checks := []string{"thread/read", "thread/settings/update", "thread/read"}
-			if command == "codex" {
+			if trial.command == "codex" {
 				prefix = append(prefix, checks...)
 			}
 			prefix = append(prefix, "turn/start", "", "")
-			if command == "codex" {
+			if trial.command == "codex" {
 				prefix = append(prefix, checks...)
 			}
 			if !slices.Equal(methods, append(prefix, "turn/start", "turn/interrupt")) {
@@ -188,6 +223,25 @@ done
 			}
 		})
 	}
+}
+
+type testInputFunc func([]byte) (int, error)
+
+func (input testInputFunc) Read(dst []byte) (int, error) {
+	return input(dst)
+}
+
+func inputAfterPolicyEdit(path, contents, line string) io.Reader {
+	input := strings.NewReader(line)
+	return testInputFunc(func(dst []byte) (int, error) {
+		if contents != "" {
+			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+				return 0, err
+			}
+			contents = ""
+		}
+		return input.Read(dst)
+	})
 }
 
 func TestTurnDisconnectDoesNotReplay(t *testing.T) {

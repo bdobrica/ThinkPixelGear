@@ -29,19 +29,26 @@ func newDisclosureCheck(cwd string, patterns []string) (disclosureCheck, error) 
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil && resolved != cwd {
 		check.roots = append(check.roots, checkoutRoot(resolved))
 	}
+	compiled, err := protectedPathPatterns(patterns)
+	check.patterns = compiled
+	return check, err
+}
+
+func protectedPathPatterns(patterns []string) ([][]string, error) {
+	compiled := make([][]string, 0, len(patterns))
 	for i, pattern := range patterns {
 		if pattern == "" {
-			return check, fmt.Errorf("sharing.protected_paths entry %d is empty", i+1)
+			return nil, fmt.Errorf("sharing.protected_paths entry %d is empty", i+1)
 		}
 		parts := pathParts(pattern)
 		for _, part := range parts {
 			if _, err := path.Match(part, ""); err != nil {
-				return check, fmt.Errorf("sharing.protected_paths entry %d is an invalid glob", i+1)
+				return nil, fmt.Errorf("sharing.protected_paths entry %d is an invalid glob", i+1)
 			}
 		}
-		check.patterns = append(check.patterns, parts)
+		compiled = append(compiled, parts)
 	}
-	return check, nil
+	return compiled, nil
 }
 
 func checkoutRoot(dir string) string {

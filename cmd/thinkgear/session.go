@@ -22,8 +22,8 @@ type promptSession struct {
 	privateRequested          bool
 	sensitiveOnce             bool
 	sensitivePinned           bool
-	setupOrdinary             func() error
-	rubrics                   localRubrics
+	setupOrdinary             func(policy) error
+	policyPath                string
 	bindings                  ordinaryBindings
 	task                      taskState
 	lastDecision              routeDecision
@@ -170,9 +170,22 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 
 func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {
 	reason := s.holdReason()
+	refresh := !s.privateRequested && !s.sensitiveOnce && !s.sensitivePinned
 	s.sensitiveOnce = false
-	if reason == "" {
-		reason = s.disclosure.checkCheckout()
+	var current policy
+	if refresh {
+		var err error
+		current, err = readPolicy(s.policyPath)
+		if err != nil {
+			_, err := fmt.Fprintln(out, "Held locally. "+err.Error())
+			return err
+		}
+		s.disclosure, err = newDisclosureCheck(s.cwd, current.Sharing.ProtectedPaths)
+		if err != nil {
+			return err
+		}
+		s.checkoutHold = s.disclosure.checkCheckout()
+		reason = s.checkoutHold
 	}
 	if reason == "" {
 		reason = s.disclosure.checkPrompt(input)
@@ -181,14 +194,14 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 		_, err := fmt.Fprintln(out, "Held locally. "+reason)
 		return err
 	}
-	if err := s.setupOrdinary(); err != nil {
+	if err := s.setupOrdinary(current); err != nil {
 		return err
 	}
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
 
-	recommendation, nextTask := s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
+	recommendation, nextTask := current.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
 	s.lastDecision = recommendation
 	s.nextDecisionID++
 	decision := &s.lastDecision

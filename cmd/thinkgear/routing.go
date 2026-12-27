@@ -8,56 +8,48 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
+
+type localRule struct {
+	id      string
+	weight  float64
+	choices map[string][2]float64
+}
 
 type localRubrics struct {
 	cuts            [2]float64
-	scope, followup rulePolicy
+	scope, followup localRule
 }
 
-func bundledRubrics() (localRubrics, error) {
-	var bundled struct {
-		Router struct {
-			Cuts []float64 `toml:"complexity_cuts"`
-		} `toml:"router"`
-		Rules []rulePolicy `toml:"rules"`
+func compileLocalRubrics(cuts [2]float64, rules map[string]rulePolicy) (localRubrics, error) {
+	scope, err := compileLocalRule(rules, "scope", "one_known_edit", "specified_implementation", "open_investigation", "unclear")
+	if err != nil {
+		return localRubrics{}, err
 	}
-	if err := toml.Unmarshal(defaultPolicy, &bundled); err != nil {
-		return localRubrics{}, errors.New("invalid bundled routing policy")
+	followup, err := compileLocalRule(rules, "followup", "known_fix", "investigation", "unclear")
+	if err != nil {
+		return localRubrics{}, err
 	}
-	cuts := bundled.Router.Cuts
-	if len(cuts) != 2 || !(0 < cuts[0] && cuts[0] < cuts[1] && cuts[1] < 1) {
-		return localRubrics{}, errors.New("invalid bundled complexity cuts")
+	if math.IsInf(scope.weight+followup.weight, 0) {
+		return localRubrics{}, errors.New("scope and followup weights must have a finite sum")
 	}
-	rubrics := localRubrics{cuts: [2]float64(cuts)}
-	for _, rule := range bundled.Rules {
-		switch rule.ID {
-		case "scope":
-			rubrics.scope = rule
-		case "followup":
-			rubrics.followup = rule
-		}
-	}
-	if !rubrics.scope.supports("one_known_edit", "specified_implementation", "open_investigation", "unclear") ||
-		!rubrics.followup.supports("known_fix", "investigation", "unclear") {
-		return localRubrics{}, errors.New("invalid bundled scope or follow-up rubric")
-	}
-	return rubrics, nil
+	return localRubrics{cuts: cuts, scope: scope, followup: followup}, nil
 }
 
-func (r rulePolicy) supports(choices ...string) bool {
-	if !(r.Weight > 0) || math.IsInf(r.Weight, 0) {
-		return false
+func compileLocalRule(rules map[string]rulePolicy, id string, labels ...string) (localRule, error) {
+	rule, ok := rules[id]
+	if !ok {
+		return localRule{}, fmt.Errorf("rules must include %s", id)
 	}
-	for _, choice := range choices {
-		vector := r.Choices[choice]
-		if len(vector) != 2 || !(0 <= vector[0] && vector[0] <= 1 && 0 <= vector[1] && vector[1] <= 1) {
-			return false
+	result := localRule{id: id, weight: rule.Weight, choices: make(map[string][2]float64, len(labels))}
+	for _, label := range labels {
+		vector := rule.Choices[label]
+		if len(vector) < 2 || len(vector) == 3 && vector[2] > 0 {
+			return localRule{}, fmt.Errorf("rules.%s.choices must include an ordinary vector for %s", id, label)
 		}
+		result.choices[label] = [2]float64{vector[0], vector[1]}
 	}
-	return true
+	return result, nil
 }
 
 type repoFacts struct {
@@ -169,12 +161,12 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 	decision := routeDecision{
 		cuts: r.cuts,
 		path: [2]ruleResult{
-			{id: r.scope.ID, weight: r.scope.Weight, choice: scope, scores: [2]float64(r.scope.Choices[scope])},
-			{id: r.followup.ID, weight: r.followup.Weight},
+			{id: r.scope.id, weight: r.scope.weight, choice: scope, scores: r.scope.choices[scope]},
+			{id: r.followup.id, weight: r.followup.weight},
 		},
 	}
 	followupResult := &decision.path[1]
-	decisiveRule, decisiveChoice := r.scope.ID, scope
+	decisiveRule, decisiveChoice := r.scope.id, scope
 	switch {
 	case !prior.hasPriorTurn:
 		followupResult.skipped = "no prior turn"
@@ -189,37 +181,48 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 			choice = "investigation"
 		}
 		followupResult.choice = choice
-		followupResult.scores = [2]float64(r.followup.Choices[choice])
-		if scope == "unclear" || (choice != "unclear" && r.followup.Weight >= r.scope.Weight) {
-			decisiveRule, decisiveChoice = r.followup.ID, choice
+		followupResult.scores = r.followup.choices[choice]
+		if scope == "unclear" || (choice != "unclear" && r.followup.weight >= r.scope.weight) {
+			decisiveRule, decisiveChoice = r.followup.id, choice
 		}
 	}
-	for _, step := range decision.path {
+	decision.routeChoice = routeChoice{rule: decisiveRule, choice: decisiveChoice}
+	decision.selectModel(models)
+	return decision, next
+}
+
+func (d *routeDecision) selectModel(models ordinaryBindings) {
+	for _, step := range d.path {
 		if step.skipped != "" {
 			continue
 		}
-		decision.weight += step.weight
+		priorWeight := d.weight
+		d.weight += step.weight
+		fraction := min(step.weight, priorWeight) / d.weight
 		for i, score := range step.scores {
-			decision.totals[i] += score * step.weight
+			d.totals[i] += score * step.weight
+			// A running weighted mean keeps a single score, or matching
+			// scores at a cut point, unchanged even with fractional weights.
+			base, other := d.scores[i], score
+			if step.weight > priorWeight {
+				base, other = other, base
+			}
+			d.scores[i] = math.FMA(fraction, other-base, base)
 		}
 	}
-	for i, total := range decision.totals {
-		decision.scores[i] = total / decision.weight
-	}
-	complexity, reasoning := decision.scores[0], decision.scores[1]
+	complexity, reasoning := d.scores[0], d.scores[1]
 	slot := 0
 	switch {
-	case complexity >= r.cuts[1]:
+	case complexity >= d.cuts[1]:
 		slot = 2
-	case complexity >= r.cuts[0]:
+	case complexity >= d.cuts[0]:
 		slot = 1
 	}
 	binding := models.inOrder()[slot]
 	effort := binding.DefaultReasoning
 	if n := len(binding.ReasoningLevels); n > 0 {
-		decision.effortIndex, decision.effortCount = min(n-1, int(reasoning*float64(n))), n
-		effort = binding.ReasoningLevels[decision.effortIndex]
+		d.effortIndex, d.effortCount = min(n-1, int(reasoning*float64(n))), n
+		effort = binding.ReasoningLevels[d.effortIndex]
 	}
-	decision.routeChoice = routeChoice{slot: ordinarySlots[slot], provider: binding.Provider, model: binding.ID, effort: effort, rule: decisiveRule, choice: decisiveChoice}
-	return decision, next
+	d.slot, d.provider, d.model, d.effort = ordinarySlots[slot], binding.Provider, binding.ID, effort
 }

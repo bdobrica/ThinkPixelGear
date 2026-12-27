@@ -16,7 +16,7 @@ go run ./cmd/thinkgear codex
 
 `thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices, prints the bindings and opens the prompt loop.
 
-Type a prompt to see its decision ID, selected slot, model, effort and decisive rule. Codex receives the original input and streams its answer. Enter `/why` to see the last decision’s rules, weighted scores, cutoffs, turn status and any reported token usage or reroute. Run `go run ./cmd/thinkgear tree` to see the built-in rules and configured ordinary bindings offline.
+Type a prompt to see its decision ID, selected slot, model, effort and decisive rule. Codex receives the original input and streams its answer. Enter `/why` to see the last decision’s rules, weighted scores, cutoffs, turn status and any reported token usage or reroute. Run `go run ./cmd/thinkgear tree` to see the configured local rules and ordinary bindings offline.
 
 The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. In the default strict mode, ThinkPixelGear reads the settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Run `thinkgear codex --single-request` to send the model and effort with the original input in one request. That mode has no separate settings acknowledgment.
 
@@ -28,7 +28,7 @@ ThinkPixelGear holds prompts such as `Read .env.local` under the bundled disclos
 
 Run `go run ./cmd/thinkgear codex --catalog` to see every advertised model and its supported and default reasoning efforts.
 
-The first launch creates the user policy from the bundled defaults. Use `thinkgear config init` to do that offline, or `thinkgear config path` to print its location. Both accept an override such as `thinkgear --config /path/to/thinkgear.toml config init`. Initialization preserves an existing policy.
+The first launch creates the user policy from the bundled defaults. Use `thinkgear config init` to do that offline, `thinkgear config path` to print its location and `thinkgear config validate` to check an existing file offline. All three accept an override such as `thinkgear --config /path/to/thinkgear.toml config validate`. Initialization preserves an existing policy.
 
 ## Install
 
@@ -60,7 +60,7 @@ After the edit, run `git diff` and check that only the README example changed. A
 
 | What you want to see | Command |
 | --- | --- |
-| The built-in rules, weights, cutoffs and bindings | `thinkgear tree` |
+| The configured local rules, weights, cutoffs and bindings | `thinkgear tree` |
 | The last decision’s evaluated and skipped rules and scores | `/why` in the session |
 | Each new decision in a second terminal in the same project | `thinkgear watch` |
 | The last recorded decision, including skipped branches | `thinkgear explain --last` |
@@ -148,4 +148,6 @@ Outside private mode, a switch from OpenAI to Z.ai needs a different Codex threa
 
 ## Adjust the policy
 
-Use `thinkgear replay` to compare an edited policy with recorded decisions offline. In the [worked example](PLAN.md#score-calculation), reducing the follow-up weight from 2 to 1 changes both model and effort. The [inspection guide](PLAN.md#inspect-the-decision-tree) explains what each view records. The [implementation checklist](TODO.md) gives a quick trial for each milestone. [AGENTS.md](AGENTS.md) describes the local development workflow.
+Edit the weights and named score vectors for `scope` and `followup`, or change `router.complexity_cuts`. Run `thinkgear config validate` and `thinkgear tree` to check the edited policy. A running session uses the policy on the next ordinary prompt and holds that prompt if the file is invalid. `/why` shows the weights and cuts used for the last decision.
+
+In the [worked example](PLAN.md#score-calculation), reducing the follow-up weight from 2 to 1 changes both model and effort. The [inspection guide](PLAN.md#inspect-the-decision-tree) explains what each view records. The [implementation checklist](TODO.md) gives a quick trial for each milestone. [AGENTS.md](AGENTS.md) describes the local development workflow.

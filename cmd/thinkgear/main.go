@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"reflect"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -21,15 +22,16 @@ func run(args []string, out, errOut io.Writer) int {
 	const usage = `Usage: thinkgear [--config FILE] codex [--private|--single-request]
        thinkgear codex --catalog
        thinkgear [--config FILE] tree
-       thinkgear [--config FILE] config init|path
+       thinkgear [--config FILE] config init|path|validate
 
 codex           Check ordinary slots and open a Codex session.
 codex --private Open the session with ordinary submissions held.
 codex --single-request Submit the selection with the prompt in one request.
 codex --catalog List the installed Codex App Server's models and efforts.
-tree            Show the built-in routing tree offline.
+tree            Show the configured routing tree offline.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
+config validate Check the user policy offline.
 `
 	var explicitPath string
 	if len(args) > 0 && args[0] == "--config" {
@@ -52,6 +54,8 @@ config path     Print the user policy path.
 		command = "config path"
 	case slices.Equal(args, []string{"config", "init"}):
 		command = "config init"
+	case slices.Equal(args, []string{"config", "validate"}):
+		command = "config validate"
 	case slices.Equal(args, []string{"tree"}):
 		command = "tree"
 	case slices.Equal(args, []string{"codex"}):
@@ -93,6 +97,13 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		_, err := fmt.Fprintln(out, path)
 		return err
 	}
+	if command == "config validate" {
+		if _, err := readPolicy(path); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(out, "Valid policy at %s\n", path)
+		return err
+	}
 	p, err := initializePolicy(path)
 	if err != nil {
 		return err
@@ -116,41 +127,37 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		checkoutHold:     disclosure.checkCheckout(),
 		privateRequested: command == "codex --private",
 		singleRequest:    command == "codex --single-request",
+		policyPath:       path,
 		cwd:              cwd,
 	}
 	defer session.closeOrdinary()
-	rubrics, err := bundledRubrics()
-	if err != nil {
-		return err
-	}
-	session.rubrics = rubrics
-	session.setupOrdinary = func() error {
-		if session.server != nil {
+	var catalog []catalogModel
+	var configured ordinaryBindings
+	session.setupOrdinary = func(current policy) error {
+		if session.server != nil && reflect.DeepEqual(configured, current.Models.ordinaryBindings) {
 			return nil
 		}
-		// Slot setup can have saved remaps before a privacy transition.
-		current, err := initializePolicy(path)
-		if err != nil {
-			return err
+		if session.server == nil {
+			server, err := openAppServer(context.Background(), !session.singleRequest)
+			if err != nil {
+				return err
+			}
+			session.server = server
+			catalog, err = server.catalog()
+			if err != nil {
+				return err
+			}
 		}
-		server, err := openAppServer(context.Background(), !session.singleRequest)
-		if err != nil {
-			return err
-		}
-		session.server = server
-		models, err := server.catalog()
-		if err != nil {
-			return err
-		}
-		bindings, err := configureOrdinarySlots(path, current, models, input, out, prompts)
+		bindings, err := configureOrdinarySlots(path, &current, catalog, input, out, prompts)
 		if err != nil {
 			return err
 		}
 		session.bindings = bindings
+		configured = current.Models.ordinaryBindings
 		return nil
 	}
 	if session.holdReason() == "" {
-		if err := session.setupOrdinary(); err != nil {
+		if err := session.setupOrdinary(p); err != nil {
 			return err
 		}
 	}

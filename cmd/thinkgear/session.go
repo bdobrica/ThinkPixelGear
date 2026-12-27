@@ -112,6 +112,16 @@ func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
 		}
 		message, exit := s.handleControl(line)
 		if exit {
+			if s.privateConversation != nil {
+				archive, err := s.closePrivate()
+				if err != nil {
+					return errors.New("private workspace shutdown was interrupted; the checkout stays locked")
+				}
+				if archive != "" {
+					_, err = fmt.Fprintln(out, "Encrypted private workspace saved at "+terminalText(archive)+".")
+				}
+				return err
+			}
 			return nil
 		}
 		if message == "" {
@@ -507,6 +517,11 @@ func (s *promptSession) runPrivateTurn(input string, lines *promptInput, out io.
 	settings, err := conversation.server.readIdleSettings(conversation.thread)
 	if err != nil || settings != conversation.settings {
 		return hostTurn{}, errors.New("could not verify the private model and effort")
+	}
+	select {
+	case <-interrupt:
+		return hostTurn{Status: "interrupted"}, nil
+	default:
 	}
 	params := turnStartParams{
 		ThreadID: conversation.thread.ID, Model: settings.model, Effort: settings.effort,

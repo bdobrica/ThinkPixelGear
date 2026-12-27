@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -102,5 +104,65 @@ func TestPrivateSnapshotLeavesCredentialsAndSymlinksOut(t *testing.T) {
 	entries, err := os.ReadDir(snapshot)
 	if err != nil || len(entries) != 1 || entries[0].Name() != "cli.go" {
 		t.Fatalf("snapshot contents = %v, %v", entries, err)
+	}
+}
+
+func TestInterruptedPrivacyExitStaysLockedOnRestart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("PATH", dir)
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	policyPath := filepath.Join(dir, "thinkgear.toml")
+	if err := os.WriteFile(policyPath, defaultPolicy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := newDisclosureCheck(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := privateLockPath(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := acquirePrivacyGuard(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := promptSession{privateRequested: true, privateLock: lock, privateGuard: guard}
+	defer s.releasePrivacyGuard()
+	if err := setPrivacyLock(lock); err != nil {
+		t.Fatal(err)
+	}
+	s.pendingSummary = "unsent draft marker"
+	s.privateConversation = &privateConversation{finish: func() (string, error) {
+		return "", errors.New("interrupted archive")
+	}}
+	if message := s.resetPrivacy(); !strings.Contains(message, "Held locally") || !s.privateRequested || s.pendingSummary != "" {
+		t.Fatalf("interrupted reset = %s", message)
+	}
+	s.releasePrivacyGuard()
+
+	var out bytes.Buffer
+	run := func(input string) {
+		t.Helper()
+		if err := runCommand("codex", policyPath, strings.NewReader(input), &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("/auto\nKeep this recovery marker private.\n/why\n/exit\n")
+	if !strings.Contains(out.String(), "No routing decision yet.") ||
+		strings.Contains(out.String(), "recovery marker") || strings.Contains(out.String(), "unsent draft marker") {
+		t.Fatal(out.String())
+	}
+	if active, err := privateLockPresent(lock); err != nil || !active {
+		t.Fatalf("restart lock = %t, %v", active, err)
+	}
+	run("/privacy off\n/exit\n")
+	if active, err := privateLockPresent(lock); err != nil || active {
+		t.Fatalf("explicit reset lock = %t, %v", active, err)
 	}
 }

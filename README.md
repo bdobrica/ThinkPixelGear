@@ -138,6 +138,8 @@ A useful note might be “Empty date fields cause the parser to reject an entire
 
 Plain reset closes the private host and prints the path to an encrypted `.tar.age` workspace archive. Decrypt it with the matching age identity in your private review environment. Copy specific reviewed files back if desired. The next ordinary turn starts with an empty thread in the original checkout. See [privacy mode](PLAN.md#privacy-mode) and its [implementation steps](TODO.md#private-sessions).
 
+After an interruption, a checkout lock can hold the next launch. Use `/privacy on` to open a fresh offline workspace or `/privacy off` to clear the lock. A completed export has a `.tar.age` suffix. An interrupted export may leave a `.partial` file, and pending summary text is lost on restart.
+
 ## When to prefer GLM-5.4
 
 With `sensitive` enabled, the fourth slot expresses a **per-turn topic preference**. For a local trial, add `"sensitive"` to `router.metrics`, set `sensitive_phrases = ["synthetic quotation"]` under `[router]` and add the [topic choices and binding](PLAN.md#sensitive-work). Use a fourth model and effort ladder advertised by your current Codex provider. The local matcher uses whole phrases in the current prompt, ignoring case and whitespace differences.

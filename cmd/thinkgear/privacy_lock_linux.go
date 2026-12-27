@@ -59,7 +59,12 @@ func clearPrivacyLock(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.New("could not clear the private lock")
 	}
-	return syncPrivacyState(path)
+	if err := syncPrivacyState(path); err != nil {
+		// If clearance was interrupted, require recovery on the next launch.
+		_ = setPrivacyLock(path)
+		return err
+	}
+	return nil
 }
 
 func syncPrivacyState(path string) error {

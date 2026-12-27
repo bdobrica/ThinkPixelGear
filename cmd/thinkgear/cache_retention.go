@@ -11,9 +11,9 @@ const (
 )
 
 type switchingPolicy struct {
-	MinimumCachedTokens  int     `toml:"minimum_cached_tokens"`
-	DowngradeMargin      float64 `toml:"downgrade_margin"`
-	CrossProviderHistory string  `toml:"cross_provider_history"`
+	MinimumCachedTokens  int     `toml:"minimum_cached_tokens" json:"minimum_cached_tokens"`
+	DowngradeMargin      float64 `toml:"downgrade_margin" json:"downgrade_margin"`
+	CrossProviderHistory string  `toml:"cross_provider_history" json:"cross_provider_history"`
 }
 
 // Keep only the latest finished turn in the active conversation. An older

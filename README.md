@@ -82,6 +82,8 @@ Copy the full decision ID shown by `/why` for lookup. A short ID such as `t42` a
 
 Run `thinkgear watch` in a second terminal in the same checkout before submitting a prompt. When Codex acknowledges the turn, watch shows the selection and acknowledgment under one decision ID, including settings readback in strict mode. The same ID appears on completion and in `explain`. Tool continuations keep that ID. A lost acknowledgment appears as delivery unknown, and the served model appears as unknown unless Codex reports a reroute. The launcher runs independently of the viewer, which can miss updates that age out of retention while it is paused.
 
+Use `thinkgear tree --json` and `thinkgear explain --last --json` to export the configured and recorded evidence. Use `thinkgear watch --json` for one event per line with a shared `decision_id`. Add `--mermaid` to `tree` or `explain` to generate a flowchart. The exports omit prompts, file contents, keys and private turns.
+
 For the investigative follow-up, `/why` might show the following path for decision `t42`.
 
 | Rule | What happened | Complexity | Reasoning |

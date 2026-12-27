@@ -437,10 +437,32 @@ func TestMissingTurnStartReplyEndsSessionWithoutReplay(t *testing.T) {
 		t.Fatalf("unacknowledged turn published a live start: %v", err)
 	}
 	var watch bytes.Buffer
-	if _, err := showNewDecisions(path, nil, &watch); err != nil ||
+	if _, err := showNewDecisions(path, nil, &watch, inspectionText); err != nil ||
 		!strings.Contains(watch.String(), "Selection · "+record.id()) ||
 		!strings.Contains(watch.String(), "Outcome · "+record.id()+" · Codex delivery unknown.") ||
 		strings.Contains(watch.String(), "Host confirmation") || strings.Contains(watch.String(), "Completion") {
 		t.Fatalf("watch treated the unacknowledged turn as confirmed: %s (%v)", &watch, err)
+	}
+	watch.Reset()
+	if _, err := showNewDecisions(path, nil, &watch, inspectionJSON); err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for _, line := range bytes.Split(bytes.TrimSpace(watch.Bytes()), []byte("\n")) {
+		var update struct {
+			Event      string           `json:"event"`
+			DecisionID string           `json:"decision_id"`
+			Decision   exportedDecision `json:"decision"`
+		}
+		if err := json.Unmarshal(line, &update); err != nil || update.DecisionID != record.id() {
+			t.Fatalf("invalid JSON watch update: %s (%v)", line, err)
+		}
+		if update.Event == watchOutcome && update.Decision.Dispatch != "delivery_unknown" {
+			t.Fatalf("wrong delivery outcome: %s", line)
+		}
+		events = append(events, update.Event)
+	}
+	if !slices.Equal(events, []string{watchSelection, watchOutcome}) {
+		t.Fatalf("JSON watch treated the unacknowledged turn as confirmed: %s", &watch)
 	}
 }

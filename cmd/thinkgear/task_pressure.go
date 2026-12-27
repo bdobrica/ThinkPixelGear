@@ -9,14 +9,14 @@ import (
 )
 
 type escalationPolicy struct {
-	FailedAttempts    int     `toml:"failed_attempts"`
-	MinimumComplexity float64 `toml:"minimum_complexity"`
-	MinimumReasoning  float64 `toml:"minimum_reasoning"`
-	Corrections       int     `toml:"corrections"`
-	CorrectionFloor   float64 `toml:"correction_reasoning"`
-	ActiveHours       float64 `toml:"active_hours"`
-	ActiveFloor       float64 `toml:"active_reasoning"`
-	DecayPerProgress  int     `toml:"decay_per_progress"`
+	FailedAttempts    int     `toml:"failed_attempts" json:"failed_attempts"`
+	MinimumComplexity float64 `toml:"minimum_complexity" json:"minimum_complexity"`
+	MinimumReasoning  float64 `toml:"minimum_reasoning" json:"minimum_reasoning"`
+	Corrections       int     `toml:"corrections" json:"corrections"`
+	CorrectionFloor   float64 `toml:"correction_reasoning" json:"correction_reasoning"`
+	ActiveHours       float64 `toml:"active_hours" json:"active_hours"`
+	ActiveFloor       float64 `toml:"active_reasoning" json:"active_reasoning"`
+	DecayPerProgress  int     `toml:"decay_per_progress" json:"decay_per_progress"`
 }
 
 func (p escalationPolicy) validate() error {

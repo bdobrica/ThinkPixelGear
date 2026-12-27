@@ -138,7 +138,7 @@ func policyDigest(source []byte) string { return fmt.Sprintf("%x", sha256.Sum256
 func decisionReceipt(d routeDecision, session string) decisionRecord {
 	record := decisionRecord{
 		Version: decisionRecordVersion, Session: session, Number: d.id,
-		Slot: d.slot, Rule: d.rule, Choice: d.choice,
+		Slot: d.slot, Rule: d.rule, Choice: d.choice, Source: d.selectionSource, OrdinarySlot: d.ordinarySlot,
 		Requested: decisionSettings{historyIdentifier(d.provider), historyIdentifier(d.model), historyIdentifier(d.effort)},
 		Dispatch:  d.recordedDispatch, SettingsCheck: d.settingsStatus,
 	}
@@ -151,10 +151,13 @@ func decisionReceipt(d routeDecision, session string) decisionRecord {
 	return record
 }
 
-func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog []catalogModel, elapsed time.Duration) decisionRecord {
+func (p policy) decisionSnapshot() decisionPolicy {
 	snapshot := decisionPolicy{
-		Hash: policyDigest(p.source), Cuts: d.cuts, DefaultSlot: ordinarySlots[p.rubrics.defaultSlot],
-		TopicThreshold: d.topicThreshold,
+		Hash: policyDigest(p.source), Cuts: p.rubrics.cuts, DefaultSlot: ordinarySlots[p.rubrics.defaultSlot],
+		Rules: make([]decisionRule, 0, len(p.rubrics.rules)),
+	}
+	if p.rubrics.topic != nil {
+		snapshot.TopicThreshold = &p.rubrics.topic.threshold
 	}
 	for _, rule := range p.rubrics.rules {
 		// Compiled predicates accept only the fixed facts, dependency IDs and
@@ -163,10 +166,15 @@ func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog
 			rule.id, rule.needs, rule.when, rule.inputs, rule.weight, rule.choices,
 		})
 	}
+	return snapshot
+}
+
+func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog []catalogModel, elapsed time.Duration) decisionRecord {
 	record := decisionReceipt(d, session)
-	record.Policy = snapshot
-	record.Weight, record.Totals, record.Scores, record.OrdinarySlot = d.weight, d.totals, d.scores, d.ordinarySlot
-	record.Source, record.Fallback, record.HistoryMode = d.selectionSource, recordedSensitiveFallback(d.fallback), d.providerHistoryMode
+	record.Policy = p.decisionSnapshot()
+	record.Policy.Cuts, record.Policy.TopicThreshold = d.cuts, d.topicThreshold
+	record.Weight, record.Totals, record.Scores = d.weight, d.totals, d.scores
+	record.Fallback, record.HistoryMode = recordedSensitiveFallback(d.fallback), d.providerHistoryMode
 	record.TurnStatus, record.Usage = d.turn.Status, d.turn.usage
 	record.EffortIndex, record.EffortCount, record.EffortPinned = d.effortIndex, d.effortCount, d.effortPinned
 	record.Elapsed, record.Task, record.Cache = elapsed, d.taskAdjustment, d.cacheAdjustment

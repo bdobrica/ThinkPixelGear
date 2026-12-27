@@ -233,6 +233,8 @@ archive_recipient = {json.dumps(recipient)}
                                                         'open_investigation = [0.50, 0.60]'))
     candidate_bytes = candidate.read_bytes()
     original = command([gear, "--config", candidate, "explain", "--last"], repo, offline).stdout
+    exports = [command([gear, *view, fmt], repo, offline).stdout
+               for view in (["tree"], ["explain", "--last"]) for fmt in ("--json", "--mermaid")]
     replay = command([gear, "--config", candidate, "replay", "--last"], repo, offline).stdout
     stats = command([gear, "stats"], repo, offline).stdout
     assert "Original · C=0.95 R=0.9 · ordinary high" in replay, replay
@@ -249,7 +251,7 @@ archive_recipient = {json.dumps(recipient)}
     for path in root.rglob("*"):
         if path.is_file() and not path.is_symlink() and path != repo / ".env":
             assert_redacted(path.read_bytes(), str(path.relative_to(root)))
-    assert_redacted((result.stderr + original + replay + stats).encode(), "diagnostics and reports")
+    assert_redacted((result.stderr + original + replay + stats + "".join(exports)).encode(), "diagnostics and reports")
     print("Codex shadow, launcher, private marker reset and offline replay passed.", flush=True)
 
 

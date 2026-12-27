@@ -32,10 +32,10 @@ func main() {
 func run(args []string, out, errOut io.Writer) int {
 	const usage = `Usage: thinkgear [--config FILE] codex [--private|--single-request|--save|--resume SESSION_ID]
        thinkgear codex --catalog
-       thinkgear [--config FILE] tree
-       thinkgear [--config FILE] explain --last|DECISION_ID
+       thinkgear [--config FILE] tree [--json|--mermaid]
+       thinkgear [--config FILE] explain --last|DECISION_ID [--json|--mermaid]
        thinkgear [--config FILE] replay [--last|DECISION_ID]
-       thinkgear watch
+       thinkgear watch [--json]
        thinkgear stats
        thinkgear history clear
        thinkgear install|uninstall codex|opencode
@@ -80,11 +80,12 @@ config validate Check the user policy offline.
 	}
 
 	help := []string{"-h", "--help", "help"}
+	args, format := inspectionArguments(args)
 	var command string
 	switch {
 	case len(args) == 0,
 		len(args) == 1 && slices.Contains(help, args[0]),
-		len(args) == 2 && slices.Contains([]string{"codex", "config", "stats", "replay"}, args[0]) && slices.Contains(help, args[1]):
+		len(args) == 2 && slices.Contains([]string{"codex", "config", "tree", "explain", "watch", "stats", "replay"}, args[0]) && slices.Contains(help, args[1]):
 		fmt.Fprint(out, usage)
 		return 0
 	case slices.Equal(args, []string{"config", "path"}):
@@ -141,7 +142,13 @@ config validate Check the user policy offline.
 		return 2
 	}
 
-	if err := runCommand(command, explicitPath, os.Stdin, out, errOut); err != nil {
+	var err error
+	if format == inspectionText {
+		err = runCommand(command, explicitPath, os.Stdin, out, errOut)
+	} else {
+		err = runInspection(command, explicitPath, out, format)
+	}
+	if err != nil {
 		fmt.Fprintf(errOut, "thinkgear %s: %v\n", command, err)
 		return 1
 	}
@@ -149,11 +156,8 @@ config validate Check the user policy offline.
 }
 
 func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writer) error {
-	if command == "tree" {
-		return printTree(out, explicitPath)
-	}
-	if lookup, ok := strings.CutPrefix(command, "explain "); ok {
-		return printRecordedDecision(out, explicitPath, lookup)
+	if command == "tree" || command == "watch" || strings.HasPrefix(command, "explain ") {
+		return runInspection(command, explicitPath, out, inspectionText)
 	}
 	if name, lookup, _ := strings.Cut(command, " "); name == "replay" {
 		return printReplay(out, explicitPath, lookup)
@@ -163,11 +167,6 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	}
 	if command == "stats" {
 		return printDecisionStats(out)
-	}
-	if command == "watch" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		defer stop()
-		return watchDecisionHistory(ctx, out)
 	}
 	if command == "install codex" || command == "uninstall codex" {
 		return configureCodexHook(out, command == "install codex")
@@ -299,6 +298,19 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		}
 	}
 	return session.run(input, out)
+}
+
+func runInspection(command, explicitPath string, out io.Writer, format inspectionFormat) error {
+	switch command {
+	case "tree":
+		return printTree(out, explicitPath, format)
+	case "watch":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return watchDecisionHistory(ctx, out, format)
+	default:
+		return printRecordedDecision(out, explicitPath, strings.TrimPrefix(command, "explain "), format)
+	}
 }
 
 func loadCodexCatalog() ([]catalogModel, error) {

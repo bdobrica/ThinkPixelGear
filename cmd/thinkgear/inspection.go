@@ -12,80 +12,77 @@ import (
 	"time"
 )
 
-func printTree(out io.Writer, explicitPath string) error {
+func printTree(out io.Writer, explicitPath string, format inspectionFormat) error {
 	p, err := inspectionPolicy(explicitPath)
 	if err != nil {
 		return err
 	}
+	tree := configuredTree(p)
+	switch format {
+	case inspectionJSON:
+		return writeInspectionJSON(out, tree)
+	case inspectionMermaid:
+		return printConfiguredMermaid(out, tree)
+	}
 
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	provider := p.Router.DecisionProvider
+	provider := tree.DecisionProvider
 	service := classifierName(provider)
-	allowed := p.Sharing.remoteFields(provider)
 	if provider != "local" {
 		fmt.Fprintf(table, "Configured routing tree (%s with local fallback)\n", service)
-		fields := strings.Join(allowed, ", ")
+		fields := strings.Join(tree.AllowedFields, ", ")
 		if fields == "" {
 			fields = "none"
 		}
-		minConfidence := jevMinConfidence
-		if provider == "openai" {
-			minConfidence = openAIMinConfidence
-			fmt.Fprintf(table, "OpenAI Decisions model · %s\n", openAIDecisionsModel)
+		if tree.DecisionModel != "" {
+			fmt.Fprintf(table, "OpenAI Decisions model · %s\n", tree.DecisionModel)
 		}
 		fmt.Fprintf(table, "%s allowed fields · %s\n", service, fields)
-		fmt.Fprintf(table, "%s deadline · %d ms per decision · minimum confidence %g\n", service, p.Router.DecisionTimeoutMS, minConfidence)
+		fmt.Fprintf(table, "%s deadline · %d ms per decision · minimum confidence %g\n", service, tree.TimeoutMS, tree.MinimumConfidence)
 	} else {
 		fmt.Fprintln(table, "Configured routing tree (local)")
 	}
-	for _, rule := range p.rubrics.rules {
-		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.id, ruleCondition(rule.when), rule.weight)
-		if len(rule.needs) > 0 {
-			fmt.Fprintf(table, "    Needs %s\n", strings.Join(rule.needs, ", "))
+	for _, rule := range tree.Policy.Rules {
+		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.ID, ruleCondition(rule.When), rule.Weight)
+		if len(rule.Needs) > 0 {
+			fmt.Fprintf(table, "    Needs %s\n", strings.Join(rule.Needs, ", "))
 		}
-		fmt.Fprintf(table, "    Inputs %s\n", strings.Join(rule.inputs, ", "))
+		fmt.Fprintf(table, "    Inputs %s\n", strings.Join(rule.Inputs, ", "))
 		if provider != "local" {
-			evaluator := "local"
-			if rule.configured {
-				evaluator = service + " when eligible"
-				if field := rule.missingRemoteField(allowed); field != "" {
-					evaluator = "local · " + service + " field not approved · " + field
-				}
-			}
-			fmt.Fprintf(table, "    Evaluator · %s\n", evaluator)
+			fmt.Fprintf(table, "    Evaluator · %s\n", tree.Evaluators[rule.ID])
 		}
-		for _, label := range slices.Sorted(maps.Keys(rule.choices)) {
-			vector := rule.choices[label]
+		for _, label := range slices.Sorted(maps.Keys(rule.Choices)) {
+			vector := rule.Choices[label]
 			fmt.Fprintf(table, "    %s\tC=%g R=%g", label, vector[0], vector[1])
-			if p.rubrics.topic != nil {
+			if tree.Policy.TopicThreshold != nil {
 				fmt.Fprintf(table, " S=%g", vector[2])
 			}
 			fmt.Fprintln(table)
 		}
 	}
-	fmt.Fprintf(table, "Skipped rules add zero weight. Default slot with no contributing rules · %s\n", ordinarySlots[p.rubrics.defaultSlot])
-	fmt.Fprintln(table, cutSummary(p.rubrics.cuts))
-	e := p.Escalation
+	fmt.Fprintf(table, "Skipped rules add zero weight. Default slot with no contributing rules · %s\n", tree.Policy.DefaultSlot)
+	fmt.Fprintln(table, cutSummary(tree.Policy.Cuts))
+	e := tree.Escalation
 	fmt.Fprintf(table, "Task escalation · %d tagged failures floor C=%g R=%g · %d corrections floor R=%g\n", e.FailedAttempts, e.MinimumComplexity, e.MinimumReasoning, e.Corrections, e.CorrectionFloor)
 	fmt.Fprintf(table, "  %g active hours with failures floor R=%g · progress decays each counter by %d\n", e.ActiveHours, e.ActiveFloor, e.DecayPerProgress)
-	switching := p.Switching
+	switching := tree.Switching
 	if switching.MinimumCachedTokens == 0 || switching.DowngradeMargin == 0 {
 		fmt.Fprintln(table, "cache_retention · disabled by policy")
 	} else {
 		fmt.Fprintf(table, "cache_retention · same-task adjacent downgrade within %g of its cut · at least %d cached input tokens under %s old\n",
-			switching.DowngradeMargin, switching.MinimumCachedTokens, cacheMaxAge)
+			switching.DowngradeMargin, switching.MinimumCachedTokens, tree.CacheMaxAge)
 	}
-	for i, binding := range p.Models.inOrder() {
-		printTreeBinding(table, ordinarySlots[i], *binding)
+	for _, slot := range ordinarySlots {
+		printTreeBinding(table, slot, tree.Bindings[slot])
 	}
-	if topic := p.rubrics.topic; topic != nil {
-		fmt.Fprintf(table, "Sensitive slot · max S >= %g · %d configured phrases\n", topic.threshold, len(p.Router.SensitivePhrases))
-		if validateBinding(p.Models.Sensitive) == nil {
-			printTreeBinding(table, "sensitive", p.Models.Sensitive)
+	if threshold := tree.Policy.TopicThreshold; threshold != nil {
+		fmt.Fprintf(table, "Sensitive slot · max S >= %g · %d configured phrases\n", *threshold, tree.SensitivePhraseCount)
+		if binding, ok := tree.Bindings["sensitive"]; ok {
+			printTreeBinding(table, "sensitive", binding)
 		} else {
 			fmt.Fprintln(table, "  sensitive binding unavailable")
 		}
-		fmt.Fprintf(table, "Cross-provider history · %s\n", p.Switching.CrossProviderHistory)
+		fmt.Fprintf(table, "Cross-provider history · %s\n", tree.Switching.CrossProviderHistory)
 	}
 	return table.Flush()
 }
@@ -103,6 +100,10 @@ func inspectionPolicy(explicitPath string) (policy, error) {
 }
 
 func printTreeBinding(out io.Writer, slot string, binding modelBinding) {
+	fmt.Fprintf(out, "  %s\t%s/%s\t%s\n", slot, binding.Provider, binding.ID, bindingEfforts(binding))
+}
+
+func bindingEfforts(binding modelBinding) string {
 	efforts := strings.Join(binding.ReasoningLevels, ", ")
 	if efforts == "" {
 		efforts = binding.DefaultReasoning
@@ -110,7 +111,7 @@ func printTreeBinding(out io.Writer, slot string, binding modelBinding) {
 			efforts = "catalog default"
 		}
 	}
-	fmt.Fprintf(out, "  %s\t%s/%s\t%s\n", slot, binding.Provider, binding.ID, efforts)
+	return efforts
 }
 
 func ruleCondition(when string) string {

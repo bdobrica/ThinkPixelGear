@@ -13,7 +13,7 @@ const watchStarted = "started"
 
 func watchStartPath(journal string) string { return journal + ".started" }
 
-func watchDecisionHistory(ctx context.Context, out io.Writer) error {
+func watchDecisionHistory(ctx context.Context, out io.Writer, format inspectionFormat) error {
 	path, err := currentDecisionHistory()
 	if err != nil {
 		return err
@@ -22,12 +22,14 @@ func watchDecisionHistory(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	seen, err := showNewDecisions(path, nil, nil)
+	seen, err := showNewDecisions(path, nil, nil, format)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "Watching new decisions for this checkout. Press Ctrl+C to stop."); err != nil {
-		return err
+	if format == inspectionText {
+		if _, err := fmt.Fprintln(out, "Watching new decisions for this checkout. Press Ctrl+C to stop."); err != nil {
+			return err
+		}
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -44,7 +46,7 @@ func watchDecisionHistory(ctx context.Context, out io.Writer) error {
 				continue
 			}
 			stamp = next
-			seen, err = showNewDecisions(path, seen, out)
+			seen, err = showNewDecisions(path, seen, out, format)
 			if err != nil {
 				return err
 			}
@@ -81,7 +83,7 @@ const (
 	watchClosed
 )
 
-func showNewDecisions(path string, seen map[string]watchStage, out io.Writer) (map[string]watchStage, error) {
+func showNewDecisions(path string, seen map[string]watchStage, out io.Writer, format inspectionFormat) (map[string]watchStage, error) {
 	current := make(map[string]watchStage)
 	// Read starts first. A final record includes the same selection and
 	// confirmation evidence if the viewer missed the separate start update.
@@ -99,13 +101,16 @@ func showNewDecisions(path string, seen map[string]watchStage, out io.Writer) (m
 			if err != nil {
 				return nil, err
 			}
+			if record.Slot == "private" {
+				continue
+			}
 			if stage == watchOpened && record.Dispatch != watchStarted {
 				return nil, errHistoryFormat
 			}
 			id := record.id()
 			prior := max(seen[id], current[id])
 			if out != nil && stage > prior {
-				if err := writeWatchUpdate(out, record, prior); err != nil {
+				if err := writeWatchUpdate(out, record, prior, format); err != nil {
 					return nil, err
 				}
 			}
@@ -115,28 +120,31 @@ func showNewDecisions(path string, seen map[string]watchStage, out io.Writer) (m
 	return current, nil
 }
 
-func writeWatchUpdate(out io.Writer, record decisionRecord, prior watchStage) error {
-	id := record.id()
-	d := record.decision()
-	row := func(label, detail string) error {
-		_, err := fmt.Fprintln(out, terminalText(fmt.Sprintf("%s · %s · %s", label, id, detail)))
-		return err
+const (
+	watchSelection    = "selection"
+	watchConfirmation = "host_confirmation"
+	watchCompletion   = "completion"
+	watchOutcome      = "outcome"
+	watchShadow       = "shadow_recommendation"
+)
+
+func writeWatchUpdate(out io.Writer, record decisionRecord, prior watchStage, format inspectionFormat) error {
+	emit := func(event string) error {
+		if format == inspectionJSON {
+			return writeWatchJSON(out, event, record)
+		}
+		return writeWatchText(out, event, record)
 	}
 	if record.isShadow() {
-		return row("Shadow recommendation", d.String())
+		return emit(watchShadow)
 	}
 	if prior == watchUnseen {
-		if err := row("Selection", fmt.Sprintf("%s · %s", d.provider, d.String())); err != nil {
+		if err := emit(watchSelection); err != nil {
 			return err
 		}
 		switch record.Dispatch {
 		case watchStarted, "finished", "turn_outcome_unknown":
-			settings := "settings readback unavailable"
-			if verified := record.Configured; verified != nil {
-				settings = fmt.Sprintf("settings %s · %s · %s effort (%s)", valueOrUnknown(verified.Provider),
-					valueOrUnknown(verified.Model), valueOrUnknown(verified.Effort), record.SettingsCheck)
-			}
-			if err := row("Host confirmation", fmt.Sprintf("Codex acknowledged turn %s · %s", d.turn.ID, settings)); err != nil {
+			if err := emit(watchConfirmation); err != nil {
 				return err
 			}
 		}
@@ -145,7 +153,33 @@ func writeWatchUpdate(out io.Writer, record decisionRecord, prior watchStage) er
 	case watchStarted:
 		return nil
 	case "finished":
-		return row("Completion", fmt.Sprintf("Codex %s · observed model %s", valueOrUnknown(record.TurnStatus), valueOrUnknown(d.turn.reroute.To)))
+		return emit(watchCompletion)
+	default:
+		return emit(watchOutcome)
+	}
+}
+
+func writeWatchText(out io.Writer, event string, record decisionRecord) error {
+	id := record.id()
+	d := record.decision()
+	row := func(label, detail string) error {
+		_, err := fmt.Fprintln(out, terminalText(fmt.Sprintf("%s · %s · %s", label, id, detail)))
+		return err
+	}
+	switch event {
+	case watchShadow:
+		return row("Shadow recommendation", d.String())
+	case watchSelection:
+		return row("Selection", fmt.Sprintf("%s · %s", d.provider, d.String()))
+	case watchConfirmation:
+		settings := "settings readback unavailable"
+		if verified := record.Configured; verified != nil {
+			settings = fmt.Sprintf("settings %s · %s · %s effort (%s)", valueOrUnknown(verified.Provider),
+				valueOrUnknown(verified.Model), valueOrUnknown(verified.Effort), record.SettingsCheck)
+		}
+		return row("Host confirmation", fmt.Sprintf("Codex acknowledged turn %s · %s", d.turn.ID, settings))
+	case watchCompletion:
+		return row("Completion", fmt.Sprintf("Codex %s · observed model %s", valueOrUnknown(record.TurnStatus), decisionForExport(record).ObservedModel))
 	default:
 		return row("Outcome", d.dispatch)
 	}

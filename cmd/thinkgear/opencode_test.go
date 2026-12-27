@@ -144,7 +144,7 @@ variants = ["low", "high", "max"]
 		t.Fatalf("topic returned %s and %+v", status, choice)
 	}
 	var why bytes.Buffer
-	if err := printRecordedDecision(&why, "", "--last"); err != nil {
+	if err := printRecordedDecision(&why, "", "--last", inspectionText); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Shadow recommendation", "quoted_fixture_edit", "glm-5.4", "Configured · unknown", "Observed · unknown"} {
@@ -392,7 +392,7 @@ func TestOpenCodeAdmissionBridge(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if err := printRecordedDecision(&out, "", "--last"); err != nil ||
+	if err := printRecordedDecision(&out, "", "--last", inspectionText); err != nil ||
 		!strings.Contains(out.String(), "Shadow recommendation") ||
 		!strings.Contains(out.String(), "Check the assistant message for the served model and variant") ||
 		!strings.Contains(out.String(), "Configured · unknown") || !strings.Contains(out.String(), "Observed · unknown") {

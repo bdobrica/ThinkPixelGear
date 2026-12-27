@@ -266,6 +266,9 @@ func readDecisionRecord(path, lookup string) (decisionRecord, error) {
 		if err != nil {
 			return decisionRecord{}, err
 		}
+		if record.Slot == "private" {
+			continue
+		}
 		if lookup == "--last" || lookup == record.id() {
 			return record, nil
 		}
@@ -282,7 +285,7 @@ func readDecisionRecord(path, lookup string) (decisionRecord, error) {
 	return decisionRecord{}, errNoDecisionRecord
 }
 
-func printRecordedDecision(out io.Writer, explicitPath, lookup string) error {
+func printRecordedDecision(out io.Writer, explicitPath, lookup string, format inspectionFormat) error {
 	path, err := currentDecisionHistory()
 	if err != nil {
 		return err
@@ -304,6 +307,15 @@ func printRecordedDecision(out io.Writer, explicitPath, lookup string) error {
 				policyStatus = "differs from current policy"
 			}
 		}
+	}
+	switch format {
+	case inspectionJSON:
+		return writeInspectionJSON(out, struct {
+			exportedDecision
+			PolicyStatus string `json:"policy_status"`
+		}{decisionForExport(record), policyStatus})
+	case inspectionMermaid:
+		return printRecordedMermaid(out, record, policyStatus)
 	}
 	var result strings.Builder
 	label, provider, timing := "Recorded decision", "Requested provider", "Decision and dispatch elapsed time"

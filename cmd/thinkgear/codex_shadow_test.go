@@ -182,15 +182,28 @@ func TestCodexShadowRespectsDisclosureAndHistory(t *testing.T) {
 		t.Fatalf("wrong shadow record: %+v, %v", record, err)
 	}
 	var out bytes.Buffer
-	seen, err := showNewDecisions(path, nil, &out)
+	seen, err := showNewDecisions(path, nil, &out, inspectionText)
 	if err != nil || !strings.Contains(out.String(), "Shadow recommendation · "+record.id()) {
 		t.Fatalf("watch output: %s, %v", &out, err)
 	}
 	out.Reset()
-	if _, err := showNewDecisions(path, seen, &out); err != nil || out.Len() != 0 {
+	if _, err := showNewDecisions(path, seen, &out, inspectionText); err != nil || out.Len() != 0 {
 		t.Fatalf("watch repeated the same decision: %s, %v", &out, err)
 	}
-	if err := printRecordedDecision(&out, "", "--last"); err != nil ||
+	if _, err := showNewDecisions(path, nil, &out, inspectionJSON); err != nil {
+		t.Fatal(err)
+	}
+	var shadow struct {
+		Event      string           `json:"event"`
+		DecisionID string           `json:"decision_id"`
+		Decision   exportedDecision `json:"decision"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &shadow); err != nil || shadow.Event != watchShadow ||
+		shadow.DecisionID != record.id() || shadow.Decision.Configured != nil || shadow.Decision.ObservedModel != "unknown" {
+		t.Fatalf("JSON watch treated the recommendation as a submission: %s (%v)", &out, err)
+	}
+	out.Reset()
+	if err := printRecordedDecision(&out, "", "--last", inspectionText); err != nil ||
 		!strings.Contains(out.String(), "Shadow recommendation") ||
 		!strings.Contains(out.String(), "Configured · unknown") ||
 		!strings.Contains(out.String(), "Observed · unknown") {

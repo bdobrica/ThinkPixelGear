@@ -20,10 +20,10 @@ import (
 var defaultPolicy []byte
 
 type modelBinding struct {
-	Provider         string   `toml:"provider"`
-	ID               string   `toml:"id"`
-	ReasoningLevels  []string `toml:"reasoning_levels"`
-	DefaultReasoning string   `toml:"default_reasoning"`
+	Provider         string   `toml:"provider" json:"provider"`
+	ID               string   `toml:"id" json:"id"`
+	ReasoningLevels  []string `toml:"reasoning_levels" json:"reasoning_levels"`
+	DefaultReasoning string   `toml:"default_reasoning" json:"default_reasoning"`
 }
 
 type ordinaryBindings struct {

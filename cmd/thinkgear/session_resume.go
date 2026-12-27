@@ -147,7 +147,7 @@ func (s *promptSession) saveCheckpoint(out io.Writer) {
 	if r.Independent[s.thread.Provider].ID == s.thread.ID {
 		delete(r.Independent, s.thread.Provider)
 	}
-	r.HasTask, r.Resolution = s.task.hasPriorTurn, s.task.resolution
+	r.HasTask, r.Resolution, r.Pressure = s.task.hasPriorTurn, s.task.resolution, s.task.pressure
 	first := !c.published
 	if err := c.save(); err != nil {
 		fmt.Fprintln(out, "Could not save the ordinary session checkpoint. This task state remains in memory.")
@@ -162,13 +162,19 @@ func (s *promptSession) resetTask() string {
 		return "Held locally. " + reason
 	}
 	s.task = taskState{}
-	if c := s.checkpoint; c != nil && c.published {
-		c.record.HasTask, c.record.Resolution = false, resolutionUnknown
-		if err := c.save(); err != nil {
-			return "Task reset in this session. Could not save the reset."
-		}
+	s.pressureBeforeOutcome = taskPressure{}
+	if err := s.saveCheckpointTask(); err != nil {
+		return "Task reset in this session. Could not save the reset."
 	}
 	return "Task state reset. Continue in the current conversation."
+}
+
+func (s *promptSession) saveCheckpointTask() error {
+	if c := s.checkpoint; c != nil && c.published {
+		c.record.HasTask, c.record.Resolution, c.record.Pressure = s.task.hasPriorTurn, s.task.resolution, s.task.pressure
+		return c.save()
+	}
+	return nil
 }
 
 func (s *promptSession) resumeOrdinary(id string) error {
@@ -224,7 +230,7 @@ func (s *promptSession) resumeOrdinary(id string) error {
 		return err
 	}
 	s.thread, s.originalProvider, s.originalAccess = opened.Thread, r.OriginalProvider, opened.threadAccess
-	s.task = taskState{hasPriorTurn: r.HasTask, resolution: r.Resolution}
+	s.task = taskState{hasPriorTurn: r.HasTask, resolution: r.Resolution, pressure: r.Pressure}
 	s.pin, s.sensitiveOnce, s.historyGrant = modelPin{}, false, historyGrant{}
 	s.lastDecision, s.historySession = routeDecision{}, ""
 	s.checkpoint, s.saveSession, accepted = c, true, true

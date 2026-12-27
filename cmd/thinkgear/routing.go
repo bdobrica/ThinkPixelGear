@@ -21,6 +21,7 @@ const (
 type taskState struct {
 	hasPriorTurn bool
 	resolution   taskResolution
+	pressure     taskPressure
 }
 
 type routeChoice struct {
@@ -69,6 +70,7 @@ type routeDecision struct {
 	recordID            string
 	historyGap          bool
 	outcome             taskOutcome
+	taskAdjustment      *taskAdjustment
 }
 
 type topicPolicy struct {
@@ -102,6 +104,8 @@ func (r routeChoice) String() string {
 	return fmt.Sprintf("%s slot · %s · %s effort (%s · %s)", r.slot, r.model, r.effort, r.rule, r.choice)
 }
 
+const confirmedFixPattern = `^(?:the (?:cause|fix) is (?:known|confirmed)|(?:we|i) (?:found|confirmed|identified) the (?:cause|fix))\b`
+
 var (
 	investigationText = regexp.MustCompile(`\b(?:investigate|debug|diagnose|trace|find out why)\b|(?:^|[.!?]\s+)(?:why|what causes)\b`)
 	editText          = regexp.MustCompile(`\b(?:add|build|change|create|edit|fix|implement|remove|rename|replace|update)\b`)
@@ -111,7 +115,7 @@ var (
 	planText          = regexp.MustCompile(`\b(?:plan\.md|todo\.md|[a-z]+-\d{2,})\b`)
 	targetText        = regexp.MustCompile(`\b[\w-]+\.(?:go|md|toml|json|ya?ml|py|js|ts|rs|sh)\b|--[a-z][\w-]*|\b(?:so that|must|acceptance criteria)\b`)
 	continuationText  = regexp.MustCompile(`^(?:(?:please|now|then|also|and)\s+)*(?:continue|keep going|try again|fix it|do it|what next|follow up)\b|\b(?:that (?:flag|issue|error|bug|change|fix)|the (?:case|issue|cause|behavior|fix) (?:you|we) (?:found|identified)|still fail(?:s|ing)|same error)\b`)
-	knownText         = regexp.MustCompile(`^(?:(?:the (?:cause|fix) is (?:known|confirmed))|(?:(?:we|i) (?:found|confirmed|identified) the (?:cause|fix)))\b|\bthe (?:case|fix) (?:you|we) (?:found|identified)\b`)
+	knownText         = regexp.MustCompile(confirmedFixPattern + `|\bthe (?:case|fix) (?:you|we) (?:found|identified)\b`)
 	unresolvedText    = regexp.MustCompile(`\b(?:(?:cause|fix) is (?:still )?(?:unknown|unclear|unresolved)|still fail(?:s|ing)|same error)\b`)
 )
 
@@ -137,8 +141,11 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskState, models ordinaryBindings, jev *jevEvaluation) (routeDecision, taskState) {
 	text := strings.ToLower(strings.TrimSpace(prompt))
 	scope := scopeChoice(text, repo)
-	sameTask := continuationText.MatchString(text)
+	correction, progress := correctionCue.MatchString(text), progressCue.MatchString(text)
+	sameTask := continuationText.MatchString(text) || correction || progress
 	next := taskState{hasPriorTurn: true}
+	adjustment := r.escalation.assess(prior, sameTask, correction, progress)
+	next.pressure = adjustment.Pressure
 	switch {
 	case scope == "open_investigation" || unresolvedText.MatchString(text):
 		next.resolution = openInvestigation
@@ -154,7 +161,7 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 	if !repo.profileMissing {
 		facts["repo.is_new"] = repo.isNew
 	}
-	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, len(r.rules))}
+	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, len(r.rules)), taskAdjustment: &adjustment}
 	topicMatch := false
 	if r.topic != nil {
 		decision.topicThreshold = &r.topic.threshold
@@ -327,10 +334,11 @@ func (d *routeDecision) selectModel(models ordinaryBindings, defaultSlot int) {
 			d.scores[i] = math.FMA(fraction, other-base, base)
 		}
 	}
-	complexity := d.scores[0]
+	adjusted := d.routingScores()
+	complexity := adjusted[0]
 	slot := defaultSlot
 	switch {
-	case d.weight == 0:
+	case d.weight == 0 && complexity == 0:
 		d.rule, d.choice = "router", "default_slot"
 	case complexity >= d.cuts[1]:
 		slot = 2
@@ -339,8 +347,21 @@ func (d *routeDecision) selectModel(models ordinaryBindings, defaultSlot int) {
 	default:
 		slot = 0
 	}
+	if adjusted != d.scores {
+		d.rule, d.choice = "task_escalation", d.taskAdjustment.Reason
+	}
 	d.ordinarySlot, d.selectionSource = ordinarySlots[slot], "automatic"
 	d.bind(d.ordinarySlot, *models.inOrder()[slot], "")
+}
+
+func (d routeDecision) routingScores() [2]float64 {
+	scores := d.scores
+	if d.taskAdjustment != nil {
+		for i, floor := range d.taskAdjustment.Floors {
+			scores[i] = max(scores[i], floor)
+		}
+	}
+	return scores
 }
 
 func (d *routeDecision) bind(slot string, binding modelBinding, explicitEffort string) {
@@ -349,8 +370,8 @@ func (d *routeDecision) bind(slot string, binding modelBinding, explicitEffort s
 	effort := binding.DefaultReasoning
 	if explicitEffort != "" {
 		effort = explicitEffort
-	} else if n := len(binding.ReasoningLevels); d.weight > 0 && n > 0 {
-		d.effortIndex, d.effortCount = min(n-1, int(d.scores[1]*float64(n))), n
+	} else if n, score := len(binding.ReasoningLevels), d.routingScores()[1]; n > 0 && (d.weight > 0 || score > 0) {
+		d.effortIndex, d.effortCount = min(n-1, int(score*float64(n))), n
 		effort = binding.ReasoningLevels[d.effortIndex]
 	}
 	d.slot, d.provider, d.model, d.effort = slot, binding.Provider, binding.ID, effort

@@ -100,6 +100,8 @@ The owner-only journal keeps the most recent 100 ordinary decisions per checkout
 
 Enter `/ok` to mark your latest recorded result accepted or `/stuck` to mark it unresolved. Both controls are local and replace the tag on that result if you change your mind. See the user outcome separately from Codex’s turn status in `/why` and `thinkgear explain`.
 
+With the bundled policy, two `/stuck` results on the same task raise the complexity and reasoning floors for its next follow-up. Explicit corrections such as “That approach didn’t work” can raise reasoning on their own. Progress cues such as “We confirmed the cause” reduce the failure and correction signals. Use `/ok` or `/task reset` to clear the task counters. `/status` shows session age, time spent in ordinary turns and time spent on the current task. Time raises effort only when the current task has a tagged failure. See the [escalation settings](PLAN.md#session-and-switching-policy).
+
 ## Add Jev
 
 Jev can score eligible rules with complexity and reasoning alone. For direct TypeSafe access, obtain a key from the [TypeSafe console](https://console.typesafe.ai) and provide `TYPESAFE_API_KEY` in the launcher's environment.

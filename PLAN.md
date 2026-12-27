@@ -74,7 +74,11 @@ protected_paths = ["**/.env*", "**/secrets/**", "**/*.pem"]
 failed_attempts = 2
 minimum_complexity = 0.75
 minimum_reasoning = 0.80
+corrections = 2
+correction_reasoning = 0.75
 active_hours = 6
+active_reasoning = 0.70
+decay_per_progress = 1
 
 [switching]
 minimum_cached_tokens = 16000
@@ -379,14 +383,18 @@ For ordinary Codex work, `codex --save` opts into Codex’s local transcript and
 
 `codex --resume SESSION_ID` and `/resume SESSION_ID` reopen saved ordinary sessions in a fresh strict launcher. The launcher checks the current protected paths and cross-provider history policy before loading the native thread. It verifies the provider, branch, idle state, terminal turn, workspace, sandbox and approvals before restoring task state. It reopens independent branches only when the current history policy permits reuse. Provider API keys can expose only an authentication mode to this check. Classifier field permissions come from the current user policy at the next evaluation. Explicit selections, history grants, routing observations and topic judgments expire on exit. Privacy entry closes the ordinary checkpoint and reset starts a fresh conversation.
 
-`/task reset` clears the follow-up state while keeping the conversation. In private mode keep state isolated in memory and discard it on exit. Later, let a user mark a result accepted or unresolved. Use the last outcome, number of attempts, corrections, evidence of progress and time on the same task. Track session age, active time and unresolved task time separately. Exclude long idle gaps. Reset task pressure on success or a new objective.
+`/task reset` clears the follow-up state while keeping the conversation. An ordinary task counts one attempt per finished turn and one failure per result tagged `/stuck`. `/ok` clears the task counters. Local follow-up cues keep the counters on the same task. An apparent new objective starts new counters. A correction such as “Try a different approach” can count on the current prompt, and explicit progress such as “We confirmed the cause” reduces both failure and correction counts by `decay_per_progress`. Unknown outcomes supply no failure or progress evidence.
+
+The task clock measures submitted turns through completion, including any approval wait during a turn. Gaps between turns are excluded. `/status` shows ordinary session age, time in ordinary turns and current task time separately. Only the current task clock contributes to escalation. Ordinary session checkpoints save the current task counters and clock. Private turns and turns with a pending private handoff are excluded.
 
 | Signal | Starting policy to test |
 | --- | --- |
-| Two consecutive failed attempts at the same goal | Set floors of 0.75 complexity and 0.80 reasoning. A retry or one failing test during a productive turn is not a failed attempt. |
-| Repeated corrections and stalled progress | Raise reasoning to at least 0.75. Decay the signal after progress. Never infer frustration from brevity alone. |
+| At least two tagged failures on the same goal after decay | Set floors of 0.75 complexity and 0.80 reasoning. Tool retries and failing tests inside a turn supply no failure tags. |
+| Two explicit corrections at the same goal | Raise reasoning to at least 0.75. Decay the counter after progress. |
 | Six active hours and an unresolved task with failures | Raise reasoning to at least 0.70. Eight productive hours across several tasks should leave a new small edit cheap. |
 | Last comparable request reused at least 16,000 input tokens | For an adjacent downgrade within 0.15 below its boundary, retain the current eligible model. Recalculate effort. Apply this only between ordinary slots. Skip it on escalation, explicit selection or a known task change. A cache never keeps the fourth slot active after the match ends. |
+
+Set `failed_attempts`, `corrections` or `active_hours` to zero under `[escalation]` to disable the corresponding trigger. Floor scores range from zero to one. A `decay_per_progress` of zero keeps the counters until an accepted result, a reset or a new objective. Floors apply after weighted scoring. `/why` and saved explanations show the base arithmetic, task evidence and adjusted scores. Slot pins and explicitly pinned efforts take precedence. Topic preference and disclosure checks use their own rules.
 
 For example, with 32,000 fresh cached tokens, a current high slot can stay high at `C = 0.60` but should drop to medium at `C = 0.45`. Use the last comparable cache read, its age and source. Ignore the session total. Codex exposes `tokenUsage.last.cachedInputTokens` on supporting builds. OpenCode exposes [cache read and write counts](https://opencode.ai/docs/build/api). If data is missing, stale or separated by compaction, skip retention. A [shared prefix](https://developers.openai.com/api/docs/guides/prompt-caching) can help reuse. Keeping a thread alone gives no guarantee. Do not change complexity to reflect cost.
 

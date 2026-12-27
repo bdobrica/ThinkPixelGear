@@ -107,6 +107,9 @@ func TestReviewedPrivateSummary(t *testing.T) {
 			if _, err := os.Stat(os.Getenv("XDG_STATE_HOME")); !os.IsNotExist(err) || s.historySession != "" {
 				t.Fatal("private handoff accessed decision history")
 			}
+			if s.task.pressure != (taskPressure{}) || s.ordinaryActive != 0 || s.lastDecision.taskAdjustment != nil {
+				t.Fatal("private handoff updated escalation state")
+			}
 			providerTestCalls(t, &privateSent, "thread/read", "turn/start")
 			if !privateClosed || s.privateRequested || s.pendingSummary != "" ||
 				!strings.Contains(out.String(), "Review private summary for openai/gpt-6-luna\n"+draft) {

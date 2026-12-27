@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const checkpointThread = "11111111-2222-4333-8444-555555555555"
@@ -50,6 +51,14 @@ func TestSessionCheckpointScopeAndReset(t *testing.T) {
 	if err := c.save(); err != nil {
 		t.Fatal(err)
 	}
+	pressure := taskPressure{Attempts: 2, Failures: 2, Active: 17 * time.Minute}
+	s.task.pressure = pressure
+	if err := s.saveCheckpointTask(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.read(id); err != nil || c.record.Pressure != pressure {
+		t.Fatalf("saved task pressure = %+v, %v", c.record.Pressure, err)
+	}
 	if other, err := lockSessionCheckpoint(d, id, false); err == nil {
 		other.lock.Close()
 		t.Fatal("two launchers acquired the same saved session")
@@ -66,7 +75,8 @@ func TestSessionCheckpointScopeAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.lock.Close()
-	if reopened.record.HasTask || reopened.record.Resolution != resolutionUnknown || reopened.record.Active.ID != checkpointThread {
+	if reopened.record.HasTask || reopened.record.Pressure != (taskPressure{}) ||
+		reopened.record.Resolution != resolutionUnknown || reopened.record.Active.ID != checkpointThread {
 		t.Fatalf("reset record = %+v", reopened.record)
 	}
 }

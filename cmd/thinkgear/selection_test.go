@@ -36,11 +36,11 @@ func TestTopicUsesMaximumOfActiveChoices(t *testing.T) {
 		threshold, sensitivity float64
 		rule                   string
 	}{
-		{"active followup", topicTestPolicy(), prompt, taskState{true, knownFix}, 0.70, 0.80, "followup"},
+		{"active followup", topicTestPolicy(), prompt, taskState{hasPriorTurn: true, resolution: knownFix}, 0.70, 0.80, "followup"},
 		{"no prior turn", topicTestPolicy(), prompt, taskState{}, 0.70, 0.70, "scope"},
 		{"zero cutoff preserves missing evidence", strings.Replace(topicTestPolicy(), "sensitive_phrases", "sensitive_at = 0\nsensitive_phrases", 1),
 			"Fix a typo in the synthetic quotations.", taskState{}, 0, 0, ""},
-		{"disabled", strings.Replace(topicTestPolicy(), `, "sensitive"]`, "]", 1), prompt, taskState{true, knownFix}, 0, 0, ""},
+		{"disabled", strings.Replace(topicTestPolicy(), `, "sensitive"]`, "]", 1), prompt, taskState{hasPriorTurn: true, resolution: knownFix}, 0, 0, ""},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			p, err := decodePolicy([]byte(trial.data))

@@ -47,13 +47,15 @@ type sessionRecord struct {
 	Independent      map[string]savedBranch `json:"independent,omitempty"`
 	HasTask          bool                   `json:"has_task"`
 	Resolution       taskResolution         `json:"resolution"`
+	Pressure         taskPressure           `json:"task_pressure,omitzero"`
 }
 
 func (r sessionRecord) valid(id string) bool {
 	if r.Version != 1 || r.ID != id || !savedSessionID.MatchString(id) ||
 		!savedDigest.MatchString(r.Host) || !savedDigest.MatchString(r.Disclosure) || !savedDigest.MatchString(r.Access) ||
 		r.OriginalProvider == "" || historyIdentifier(r.OriginalProvider) != r.OriginalProvider ||
-		!r.Active.valid() || r.Resolution > openInvestigation || !r.HasTask && r.Resolution != resolutionUnknown {
+		!r.Active.valid() || r.Resolution > openInvestigation || !r.Pressure.valid() ||
+		!r.HasTask && (r.Resolution != resolutionUnknown || r.Pressure != (taskPressure{})) {
 		return false
 	}
 	for provider, b := range r.Independent {

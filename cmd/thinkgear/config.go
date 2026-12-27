@@ -78,13 +78,8 @@ type policy struct {
 	Inspection struct {
 		HistoryTurns int `toml:"history_turns"`
 	} `toml:"inspection"`
-	Escalation struct {
-		FailedAttempts    int     `toml:"failed_attempts"`
-		MinimumComplexity float64 `toml:"minimum_complexity"`
-		MinimumReasoning  float64 `toml:"minimum_reasoning"`
-		ActiveHours       float64 `toml:"active_hours"`
-	} `toml:"escalation"`
-	Switching struct {
+	Escalation escalationPolicy `toml:"escalation"`
+	Switching  struct {
 		MinimumCachedTokens  int     `toml:"minimum_cached_tokens"`
 		DowngradeMargin      float64 `toml:"downgrade_margin"`
 		CrossProviderHistory string  `toml:"cross_provider_history"`
@@ -178,6 +173,10 @@ func decodePolicy(data []byte) (policy, error) {
 	p.Router.DecisionTimeoutMS = 1000
 	p.Inspection.HistoryTurns = 100
 	p.Switching.CrossProviderHistory = "fresh"
+	p.Escalation = escalationPolicy{
+		FailedAttempts: 2, MinimumComplexity: 0.75, MinimumReasoning: 0.80,
+		Corrections: 2, CorrectionFloor: 0.75, ActiveHours: 6, ActiveFloor: 0.70, DecayPerProgress: 1,
+	}
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
 		var unknown *toml.StrictMissingError
 		if errors.As(err, &unknown) && len(unknown.Errors) > 0 {
@@ -199,6 +198,9 @@ func decodePolicy(data []byte) (policy, error) {
 		return p, fmt.Errorf("inspection.history_turns must be between 0 and %d", maxHistoryTurns)
 	}
 	if err := p.validateDecisionPolicy(); err != nil {
+		return p, err
+	}
+	if err := p.Escalation.validate(); err != nil {
 		return p, err
 	}
 	if !slices.Contains([]string{"fresh", "fork"}, p.Switching.CrossProviderHistory) {
@@ -258,6 +260,8 @@ func decodePolicy(data []byte) (policy, error) {
 		{"router.sensitive_at", p.Router.SensitiveAt},
 		{"escalation.minimum_complexity", p.Escalation.MinimumComplexity},
 		{"escalation.minimum_reasoning", p.Escalation.MinimumReasoning},
+		{"escalation.correction_reasoning", p.Escalation.CorrectionFloor},
+		{"escalation.active_reasoning", p.Escalation.ActiveFloor},
 		{"switching.downgrade_margin", p.Switching.DowngradeMargin},
 	} {
 		if !validScore(field.value) {
@@ -307,6 +311,7 @@ func decodePolicy(data []byte) (policy, error) {
 	if err != nil {
 		return p, err
 	}
+	p.rubrics.escalation = p.Escalation
 	p.source = data
 	return p, nil
 }

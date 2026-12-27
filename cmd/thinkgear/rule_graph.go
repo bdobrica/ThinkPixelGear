@@ -33,6 +33,7 @@ type localRubrics struct {
 	cuts        [2]float64
 	defaultSlot int
 	topic       *topicPolicy
+	escalation  escalationPolicy
 	rules       []localRule // Dependencies precede their consumers.
 	waves       [][]int     // Indices into rules, grouped by dependency depth.
 }

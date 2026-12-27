@@ -66,6 +66,9 @@ func printTree(out io.Writer, explicitPath string) error {
 	}
 	fmt.Fprintf(table, "Skipped rules add zero weight. Default slot with no contributing rules · %s\n", ordinarySlots[p.rubrics.defaultSlot])
 	fmt.Fprintln(table, cutSummary(p.rubrics.cuts))
+	e := p.Escalation
+	fmt.Fprintf(table, "Task escalation · %d tagged failures floor C=%g R=%g · %d corrections floor R=%g\n", e.FailedAttempts, e.MinimumComplexity, e.MinimumReasoning, e.Corrections, e.CorrectionFloor)
+	fmt.Fprintf(table, "  %g active hours with failures floor R=%g · progress decays each counter by %d\n", e.ActiveHours, e.ActiveFloor, e.DecayPerProgress)
 	for i, binding := range p.Models.inOrder() {
 		printTreeBinding(table, ordinarySlots[i], *binding)
 	}
@@ -160,6 +163,21 @@ func (d routeDecision) explain() string {
 		fmt.Fprint(&out, "\n  C=unknown · R=unknown · total weight 0")
 	} else {
 		fmt.Fprintf(&out, "\n  C=%.6g / %g = %.6g · R=%.6g / %g = %.6g", d.totals[0], d.weight, d.scores[0], d.totals[1], d.weight, d.scores[1])
+	}
+	if a := d.taskAdjustment; a != nil {
+		p := a.Pressure
+		fmt.Fprintf(&out, "\n  task_escalation · %s · %d prior attempts · %d failures · %d corrections · %d progress cues · active %s",
+			a.Reason, p.Attempts, p.Failures, p.Corrections, p.Progress, p.Active.Round(time.Millisecond))
+		if a.Progress {
+			fmt.Fprint(&out, " · progress in this prompt")
+		}
+		if a.Correction {
+			fmt.Fprint(&out, " · correction in this prompt")
+		}
+		if a.Floors != [2]float64{} {
+			scores := d.routingScores()
+			fmt.Fprintf(&out, "\n  Floors C=%.6g R=%.6g · adjusted C=%.6g R=%.6g", a.Floors[0], a.Floors[1], scores[0], scores[1])
+		}
 	}
 	fmt.Fprintf(&out, "\n  %s", cutSummary(d.cuts))
 	if d.topicThreshold != nil {

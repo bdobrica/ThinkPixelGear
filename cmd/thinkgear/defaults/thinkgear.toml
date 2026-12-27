@@ -17,7 +17,11 @@ protected_paths = ["**/.env*", "**/secrets/**", "**/*.pem"]
 failed_attempts = 2
 minimum_complexity = 0.75
 minimum_reasoning = 0.80
+corrections = 2
+correction_reasoning = 0.75
 active_hours = 6
+active_reasoning = 0.70
+decay_per_progress = 1
 
 [switching]
 minimum_cached_tokens = 16000

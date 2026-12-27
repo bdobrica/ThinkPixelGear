@@ -42,6 +42,9 @@ type promptSession struct {
 	bindings                  ordinaryBindings
 	catalog                   []catalogModel
 	task                      taskState
+	pressureBeforeOutcome     taskPressure // Replacing a tag reuses the same pre-tag counters.
+	ordinarySince             time.Time
+	ordinaryActive            time.Duration
 	lastDecision              routeDecision
 	recordHistory             bool
 	historySession            string
@@ -82,6 +85,9 @@ func (s *promptSession) holdReason() string {
 
 func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
 	input := promptInput{scanner: scanner}
+	if !s.privateRequested {
+		s.ordinarySince = time.Now()
+	}
 	if _, err := fmt.Fprintln(out, "Codex session. Enter /help for controls."); err != nil {
 		return err
 	}
@@ -176,6 +182,11 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		}
 		if s.historyGrant.source != "" {
 			status += " Next prompt history · " + s.historyGrant.mode + " to " + s.historyGrant.provider + "."
+		}
+		if !s.ordinarySince.IsZero() {
+			status += fmt.Sprintf(" Ordinary session age %s · active turns %s · current task %s.",
+				time.Since(s.ordinarySince).Round(time.Second), s.ordinaryActive.Round(time.Second),
+				s.task.pressure.Active.Round(time.Second))
 		}
 		return status, false
 	case "/why":
@@ -281,6 +292,19 @@ func (s *promptSession) tagOutcome(outcome taskOutcome) string {
 		return "Could not tag the decision. " + err.Error() + "."
 	}
 	d.outcome = outcome
+	if s.task.hasPriorTurn {
+		s.task.pressure = taskPressure{}
+		if outcome == outcomeStuck {
+			pressure := s.pressureBeforeOutcome
+			if pressure.Failures < pressure.Attempts {
+				pressure.Failures++
+			}
+			s.task.pressure = pressure
+		}
+		if err := s.saveCheckpointTask(); err != nil {
+			return fmt.Sprintf("Tagged %s as %s. Could not save the updated task state to the session checkpoint.", d.recordID, outcome)
+		}
+	}
 	return fmt.Sprintf("Tagged %s as %s.", d.recordID, outcome)
 }
 
@@ -336,10 +360,18 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	note := s.pendingSummary
 	s.pendingSummary = ""
+	trackTask := note == ""
 	start := time.Now()
-	recommendation, nextTask, err := s.evaluatePrompt(current, input, out, note == "")
+	if trackTask && s.ordinarySince.IsZero() {
+		s.ordinarySince = start
+	}
+	recommendation, nextTask, err := s.evaluatePrompt(current, input, out, trackTask)
 	if err != nil {
 		return err
+	}
+	if !trackTask {
+		recommendation.taskAdjustment = nil
+		nextTask.pressure = taskPressure{}
 	}
 	reason = s.selectRoute(&recommendation, current.Models.Sensitive, pin, source)
 	s.lastDecision = recommendation
@@ -348,7 +380,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	decision.id = s.nextDecisionID
 	previous := s.thread
 	submitted := false
-	if s.recordHistory && current.Inspection.HistoryTurns > 0 && note == "" {
+	if s.recordHistory && current.Inspection.HistoryTurns > 0 && trackTask {
 		if s.historySession == "" {
 			s.historySession = rand.Text()
 		}
@@ -432,7 +464,9 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 			return err
 		}
 	}
+	turnStart := time.Now()
 	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber, turnOptions{approvedNote: note})
+	turnElapsed := time.Since(turnStart)
 	if errors.Is(err, errTurnCanceledBeforeSend) {
 		decision.dispatch = errTurnCanceledBeforeSend.Error()
 		_, err := fmt.Fprintln(out, decision.dispatch)
@@ -449,12 +483,17 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	decision.recordedDispatch = "finished"
 	s.thread.lastTurnID = decision.turn.ID
-	// A terminal event records the host outcome. Task resolution still comes
-	// from the user's wording, and an unfinished known step needs fresh evidence.
+	// User feedback determines failed attempts. A terminal event establishes
+	// only that this turn ran, and an unfinished known step needs fresh evidence.
 	if decision.turn.Status != "completed" && nextTask.resolution == knownFix {
 		nextTask.resolution = resolutionUnknown
 	}
+	if trackTask {
+		nextTask.pressure.finishAttempt(turnElapsed)
+		s.ordinaryActive += turnElapsed
+	}
 	s.task = nextTask
+	s.pressureBeforeOutcome = nextTask.pressure
 	s.saveCheckpoint(out)
 	_, err = fmt.Fprintln(out, decision.turn)
 	return err
@@ -462,8 +501,12 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 
 func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writer, classifierAllowed bool) (routeDecision, taskState, error) {
 	repo := s.disclosure.repoFacts(&s.specifications)
+	prior := s.task
+	if !classifierAllowed {
+		prior = taskState{}
+	}
 	if !classifierAllowed || current.Router.DecisionProvider != "jev" {
-		decision, next := current.rubrics.evaluate(input, repo, s.task, s.bindings)
+		decision, next := current.rubrics.evaluate(input, repo, prior, s.bindings)
 		return decision, next, nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -471,7 +514,7 @@ func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writ
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(current.Router.DecisionTimeoutMS)*time.Millisecond)
 	defer cancel()
 	jev := newJevEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.jevClient)
-	decision, next := current.rubrics.evaluateWithJev(input, repo, s.task, s.bindings, jev)
+	decision, next := current.rubrics.evaluateWithJev(input, repo, prior, s.bindings, jev)
 	return decision, next, jev.err
 }
 
@@ -511,6 +554,8 @@ func (s *promptSession) enterPrivacyHold() {
 	s.sensitiveOnce, s.pin = false, modelPin{}
 	s.pendingSummary = ""
 	s.task, s.lastDecision = taskState{}, routeDecision{}
+	s.pressureBeforeOutcome = taskPressure{}
+	s.ordinarySince, s.ordinaryActive = time.Time{}, 0
 	s.historySession = ""
 	s.specifications = specificationCache{}
 }

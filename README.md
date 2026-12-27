@@ -34,13 +34,13 @@ The first launch creates the user policy from the bundled defaults. Use `thinkge
 
 ## Install
 
-The release instructions will replace `$THINKGEAR_INSTALL_URL` with the published HTTPS address. The installer is still planned.
+The [release installer](PLAN.md#install-and-initialize) supports Linux amd64. Use the published HTTPS address of `install.sh` for `$THINKGEAR_INSTALL_URL` once a release is available. You can inspect the script before running it or download the binary directly.
 
 ```sh
-curl -fsSL "$THINKGEAR_INSTALL_URL" | sh
+curl -q -fsSL --proto '=https' --proto-redir '=https' "$THINKGEAR_INSTALL_URL" | sh
 ```
 
-It installs `~/.local/bin/thinkgear` and creates `thinkgear.toml` from the bundled defaults in `$XDG_CONFIG_HOME/thinkgear` or `~/.config/thinkgear`. Rerunning it preserves your edits. It prints the installed paths and any needed PATH change. You can also use `~/.local/bin/thinkgear` directly.
+The installer checks the downloaded binary's SHA-256 digest before running it. It installs `~/.local/bin/thinkgear` and creates `thinkgear.toml` from the bundled defaults in `$XDG_CONFIG_HOME/thinkgear` or `~/.config/thinkgear`. To pick a different policy path, pipe to `sh -s -- --config /path/to/thinkgear.toml`. Rerunning it preserves your edits. It prints the installed paths and any needed PATH change. You can also use `~/.local/bin/thinkgear` directly.
 
 Start with **complexity and reasoning only**. Local rules choose among low, medium and high. You need your usual coding agent access. No classifier key, fourth model or local inference server is required.
 

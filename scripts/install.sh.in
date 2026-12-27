@@ -1,0 +1,66 @@
+#!/bin/sh
+install_thinkgear() (
+    set -eu
+    umask 077
+
+    fail() {
+        printf 'ThinkPixelGear: %s\n' "$1" >&2
+        exit 1
+    }
+
+    if [ "$#" -ne 0 ]; then
+        if [ "$#" -ne 2 ] || [ "$1" != --config ] || [ -z "$2" ]; then
+            fail 'Usage: sh -s -- [--config FILE]'
+        fi
+    fi
+
+    platform="$(uname -s)/$(uname -m)"
+    case "$platform" in
+        Linux/x86_64)
+            url='@URL@'
+            expected='@SHA256@'
+            ;;
+        *) fail "Unsupported platform: $platform. This release supports Linux amd64." ;;
+    esac
+
+    case "${HOME-}" in
+        /*) ;;
+        *) fail 'HOME must be an absolute path.' ;;
+    esac
+    command -v curl > /dev/null 2>&1 || fail 'curl is required.'
+    if command -v sha256sum > /dev/null 2>&1; then
+        checksum() { sha256sum; }
+    elif command -v shasum > /dev/null 2>&1; then
+        checksum() { shasum -a 256; }
+    else
+        fail 'sha256sum or shasum is required.'
+    fi
+
+    bin_dir=$HOME/.local/bin
+    mkdir -p "$bin_dir"
+    staged=$(mktemp "$bin_dir/.thinkgear.XXXXXXXX")
+    trap 'rm -f -- "$staged"' 0
+    trap 'exit 1' HUP INT TERM
+
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --output "$staged" -- "$url" || fail 'Binary download failed.'
+    sum=$(checksum < "$staged") || fail 'Could not verify the binary digest.'
+    [ "${sum%% *}" = "$expected" ] || fail 'Binary SHA-256 mismatch.'
+    chmod 0755 "$staged"
+    config=$("$staged" "$@" config init) || fail 'Config initialization failed.'
+    mv -fT -- "$staged" "$bin_dir/thinkgear"
+
+    printf 'Installed ThinkPixelGear %s\nExecutable: %s\nConfig: %s\n' \
+        '@VERSION@' "$bin_dir/thinkgear" "$config"
+    case ":${PATH-}:" in
+        *":$bin_dir:"*) ;;
+        *) printf '%s\n' 'Add ~/.local/bin to PATH with export PATH="$HOME/.local/bin:$PATH".' ;;
+    esac
+    if [ "$#" -eq 0 ]; then
+        printf '%s\n' 'Next, run thinkgear codex from your checkout.'
+    else
+        printf '%s\n' 'Next, run thinkgear --config FILE codex from your checkout using the config path above.'
+    fi
+)
+
+install_thinkgear "$@"

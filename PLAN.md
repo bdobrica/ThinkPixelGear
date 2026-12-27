@@ -17,6 +17,16 @@ Ship the same Go executable for manual use and the [one-line install](README.md#
 
 The [curl command](https://curl.se/docs/manpage.html) uses `-f` to avoid passing HTTP error pages to the shell. The installer itself is a trust decision. The embedded checksum covers the downloaded binary only. Offer the same script for inspection and a manual binary download. Exercise the release locally before documenting a live address.
 
+On Linux amd64, build the release pair with Go 1.24 or newer. Supply the intended release version, HTTPS asset directory and a local output directory.
+
+```sh
+sh scripts/package-release.sh "$version" "$release_asset_base_url" "$output_dir"
+```
+
+The packager builds a CGO-free `thinkgear-linux-amd64`, runs its bundled policy through `config init` in staging and writes `install.sh` with the binary URL and SHA-256 digest. The installer needs `curl`, `sha256sum` or `shasum`, and the Linux file utilities including `mv -T`. It allows only HTTPS binary downloads and redirects. A failed download, verification or policy check stops before executable replacement. The output directory holds both assets for local staging or a later release.
+
+Run `python3 tests/release_install.py "$(command -v codex)"` with Go, Git, curl and OpenSSL available. The trial serves the staged binary over loopback HTTPS and pipes the generated installer to `sh` in a disposable home. It verifies the installed digest, config paths and default bindings at startup, compares direct binary initialization, and checks that reinstall and digest rejection preserve the edited policy. Codex uses a disposable catalog and profile.
+
 ## First working session
 
 Build one Go executable with a `thinkgear codex` command. Use the installed `codex app-server --stdio` as a child, exchange newline-delimited JSON-RPC and render the conversation in ThinkPixelGear’s prompt loop. Keep the agent’s sign-in and approval flow and bind one local submission to one routing decision. The first session targets text, streaming, approvals and cancellation. Attachments, resume and broader terminal parity follow as separate work. There is no listener or permanent service. Aim for a CGO-free build. Codex and Git remain external programs.

@@ -74,7 +74,7 @@ func (s *promptSession) applyCacheRetention(d *routeDecision, p switchingPolicy,
 	case binding.ID != observation.choice.model || binding.Provider != s.thread.Provider ||
 		binding.Provider != observation.choice.provider || binding.Provider != d.provider:
 		a.Reason = "previous binding is no longer comparable"
-	case d.weight == 0 || d.routingScores()[0] < a.Boundary-a.Margin:
+	case !a.withinMargin(*d):
 		a.Reason = "outside the downgrade margin"
 	case observation.turn.Status != "completed":
 		a.Reason = "previous turn did not complete successfully"
@@ -86,15 +86,23 @@ func (s *promptSession) applyCacheRetention(d *routeDecision, p switchingPolicy,
 		a.Reason = "latest cached-input usage unknown"
 	default:
 		a.Reading = &cacheReading{Source: cacheSource, Tokens: observation.turn.usage.Cached, Age: now.Sub(observation.turn.usageAt)}
-		switch {
-		case a.Reading.Age < 0 || a.Reading.Age >= a.MaxAge:
-			a.Reason = "cached-input usage is stale"
-		case a.Reading.Tokens < int64(a.Minimum):
-			a.Reason = "cached input below threshold"
-		default:
-			a.Reason = "retained the previous slot"
-			d.rule, d.choice = "cache_retention", "adjacent_downgrade"
-			d.bind(a.PreviousSlot, binding, "")
-		}
+		a.applyReading(d, binding)
+	}
+}
+
+func (a cacheAdjustment) withinMargin(d routeDecision) bool {
+	return d.weight > 0 && d.routingScores()[0] >= a.Boundary-a.Margin
+}
+
+func (a *cacheAdjustment) applyReading(d *routeDecision, binding modelBinding) {
+	switch {
+	case a.Reading.Age < 0 || a.Reading.Age >= a.MaxAge:
+		a.Reason = "cached-input usage is stale"
+	case a.Reading.Tokens < int64(a.Minimum):
+		a.Reason = "cached input below threshold"
+	default:
+		a.Reason = "retained the previous slot"
+		d.rule, d.choice = "cache_retention", "adjacent_downgrade"
+		d.bind(a.PreviousSlot, binding, "")
 	}
 }

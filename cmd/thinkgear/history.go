@@ -65,15 +65,19 @@ func checkoutState(d disclosureCheck, kind string) (dir, key string, err error) 
 }
 
 func currentDecisionHistory() (string, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", errors.New("could not verify the working directory")
-	}
-	d, err := newDisclosureCheck(cwd, nil)
+	d, err := currentCheckoutDisclosure()
 	if err != nil {
 		return "", err
 	}
 	return decisionHistoryPath(d)
+}
+
+func currentCheckoutDisclosure() (disclosureCheck, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return disclosureCheck{}, errors.New("could not verify the working directory")
+	}
+	return newDisclosureCheck(cwd, nil)
 }
 
 func readDecisionHistory(path string) ([][]byte, error) {

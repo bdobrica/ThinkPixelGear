@@ -88,6 +88,13 @@ func (p escalationPolicy) assess(prior taskState, sameTask, correction, progress
 		pressure.Corrections = max(0, pressure.Corrections-p.DecayPerProgress)
 	}
 	d := taskAdjustment{Pressure: pressure, Correction: correction, Progress: progress}
+	d.applyFloors(p)
+	return d
+}
+
+func (d *taskAdjustment) applyFloors(p escalationPolicy) {
+	d.Floors = [2]float64{}
+	pressure := d.Pressure
 	var reasons []string
 	if p.FailedAttempts > 0 && pressure.Failures >= p.FailedAttempts {
 		d.Floors = [2]float64{p.MinimumComplexity, p.MinimumReasoning}
@@ -105,5 +112,4 @@ func (p escalationPolicy) assess(prior taskState, sameTask, correction, progress
 	if d.Reason == "" {
 		d.Reason = "below escalation thresholds"
 	}
-	return d
 }

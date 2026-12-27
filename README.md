@@ -74,6 +74,7 @@ Codex keeps the transcript in its own local state. ThinkPixelGear stores an owne
 | The last decision’s evaluated and skipped rules and scores | `/why` in the session |
 | The last recorded decision, including skipped branches | `thinkgear explain --last` |
 | A specific saved decision | `thinkgear explain <decision-id>` |
+| How a revised policy scores saved evidence | `thinkgear replay` |
 | Delete the saved decisions for this checkout | `thinkgear history clear` |
 
 Copy the full decision ID shown by `/why` for lookup. A short ID such as `t42` also works when it identifies a single saved decision in the checkout.
@@ -105,6 +106,18 @@ With the bundled policy, two `/stuck` results on the same task raise the complex
 On a same-task follow-up near a slot boundary, ThinkPixelGear can keep the previous model and choose a fresh effort from its ladder. By default this requires at least 16,000 cached input tokens reported by Codex less than five minutes ago. `/why` and `thinkgear explain` show the score-based slot and why the cache rule kept or skipped the previous model. Set `downgrade_margin = 0` under `[switching]` to disable retention.
 
 After Codex compacts a turn, its token usage appears as `unknown` until Codex reports a newer cumulative total with valid usage. The compacted turn is ineligible for cache retention on the next prompt.
+
+### Replay a policy change
+
+Copy your policy to a separate file and change a weight or cutoff. Run this command from the original checkout.
+
+```sh
+thinkgear --config /path/to/candidate.toml replay --last
+```
+
+Omit `--last` to compare all retained decisions, or pass a decision ID to pick one. Omit `--config` to try the current user policy. Replay opens the journal read-only and compares the original and revised scores, slot, model and effort. For the [worked example](PLAN.md#score-calculation), changing the follow-up weight from 2 to 1 moves the selection from Astra at high effort to Sol at medium effort. `thinkgear explain --last` still shows the original choice.
+
+Replay uses the saved judgments, task counters and available cache readings. A newly active branch with no saved judgment, or a guard that needs a missing fact, appears as **Unevaluable**. Projected bindings come from the candidate policy. See the [replay evidence limits](PLAN.md#saved-evidence).
 
 ## Compare routed and pinned turns
 

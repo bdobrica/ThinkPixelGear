@@ -34,6 +34,7 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear codex --catalog
        thinkgear [--config FILE] tree
        thinkgear [--config FILE] explain --last|DECISION_ID
+       thinkgear [--config FILE] replay [--last|DECISION_ID]
        thinkgear watch
        thinkgear stats
        thinkgear history clear
@@ -53,6 +54,7 @@ codex --resume  Reopen a saved ordinary session for this checkout.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
 explain         Show a saved decision for the current checkout.
+replay          Compare saved decisions with a revised policy offline.
 watch           Follow newly saved decisions for the current checkout.
 stats           Compare saved ordinary turns by selection source and outcome.
 history clear   Delete saved decisions for the current checkout.
@@ -82,7 +84,7 @@ config validate Check the user policy offline.
 	switch {
 	case len(args) == 0,
 		len(args) == 1 && slices.Contains(help, args[0]),
-		len(args) == 2 && (args[0] == "codex" || args[0] == "config" || args[0] == "stats") && slices.Contains(help, args[1]):
+		len(args) == 2 && slices.Contains([]string{"codex", "config", "stats", "replay"}, args[0]) && slices.Contains(help, args[1]):
 		fmt.Fprint(out, usage)
 		return 0
 	case slices.Equal(args, []string{"config", "path"}):
@@ -95,6 +97,10 @@ config validate Check the user policy offline.
 		command = "tree"
 	case len(args) == 2 && args[0] == "explain" && (args[1] == "--last" || historyLookupID.MatchString(args[1])):
 		command = "explain " + args[1]
+	case slices.Equal(args, []string{"replay"}):
+		command = "replay"
+	case len(args) == 2 && args[0] == "replay" && (args[1] == "--last" || historyLookupID.MatchString(args[1])):
+		command = "replay " + args[1]
 	case slices.Equal(args, []string{"history", "clear"}):
 		command = "history clear"
 	case explicitPath == "" && slices.Equal(args, []string{"watch"}):
@@ -148,6 +154,9 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	}
 	if lookup, ok := strings.CutPrefix(command, "explain "); ok {
 		return printRecordedDecision(out, explicitPath, lookup)
+	}
+	if name, lookup, _ := strings.Cut(command, " "); name == "replay" {
+		return printReplay(out, explicitPath, lookup)
 	}
 	if command == "history clear" {
 		return clearDecisionHistory(out)

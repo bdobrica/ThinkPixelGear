@@ -13,16 +13,7 @@ import (
 )
 
 func printTree(out io.Writer, explicitPath string) error {
-	path, err := configPath(explicitPath)
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) && explicitPath == "" {
-		data = defaultPolicy
-		err = nil
-	}
-	p, err := decodePolicyFile(path, data, err)
+	p, err := inspectionPolicy(explicitPath)
 	if err != nil {
 		return err
 	}
@@ -97,6 +88,18 @@ func printTree(out io.Writer, explicitPath string) error {
 		fmt.Fprintf(table, "Cross-provider history · %s\n", p.Switching.CrossProviderHistory)
 	}
 	return table.Flush()
+}
+
+func inspectionPolicy(explicitPath string) (policy, error) {
+	path, err := configPath(explicitPath)
+	if err != nil {
+		return policy{}, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && explicitPath == "" {
+		data, err = defaultPolicy, nil
+	}
+	return decodePolicyFile(path, data, err)
 }
 
 func printTreeBinding(out io.Writer, slot string, binding modelBinding) {

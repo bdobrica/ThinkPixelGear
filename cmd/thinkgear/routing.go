@@ -210,27 +210,30 @@ func (r localRubrics) evaluateWithClassifier(prompt string, repo repoFacts, prio
 			step.elapsed += time.Since(start)
 		}
 	}
+	if evaluator != nil {
+		decision.classifierProvider = evaluator.provider
+		decision.classifierCalls, decision.classifierTime = evaluator.calls, evaluator.elapsed
+	}
+	decision.selectModel(models, r.defaultSlot)
+	return decision, next
+}
+
+func (d *routeDecision) rankRules() {
 	var decisive ruleResult
-	for _, step := range decision.path {
+	for _, step := range d.path {
 		if step.skipped != "" {
 			continue
 		}
-		if step.sensitivity != nil && (decision.topicResult.sensitivity == nil ||
-			*step.sensitivity > *decision.topicResult.sensitivity) {
-			decision.topicResult = step
+		if step.sensitivity != nil && (d.topicResult.sensitivity == nil ||
+			*step.sensitivity > *d.topicResult.sensitivity) {
+			d.topicResult = step
 		}
 		if decisive.id == "" || step.choice != "unclear" &&
 			(decisive.choice == "unclear" || step.weight >= decisive.weight) {
 			decisive = step
 		}
 	}
-	if evaluator != nil {
-		decision.classifierProvider = evaluator.provider
-		decision.classifierCalls, decision.classifierTime = evaluator.calls, evaluator.elapsed
-	}
-	decision.routeChoice = routeChoice{rule: decisive.id, choice: decisive.choice}
-	decision.selectModel(models, r.defaultSlot)
-	return decision, next
+	d.rule, d.choice = decisive.id, decisive.choice
 }
 
 func localChoice(id, scope string, next taskState, repo repoFacts) (string, string) {
@@ -320,6 +323,7 @@ func (r localRule) skipReason(facts map[string]any, repo repoFacts, prior taskSt
 }
 
 func (d *routeDecision) selectModel(models ordinaryBindings, defaultSlot int) {
+	d.rankRules()
 	for _, step := range d.path {
 		if step.skipped != "" {
 			continue

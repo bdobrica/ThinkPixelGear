@@ -15,7 +15,7 @@ func TestConfiguredRoutingWorkedExample(t *testing.T) {
 	}
 	// Feed the worked example's mixed scope result into the ordinary scorer
 	// through a named choice, using the two anchors from the bundled policy.
-	choices := defaults.rubrics.scope.choices
+	choices := defaults.rubrics.rules[0].choices
 	edit, implementation := choices["one_known_edit"], choices["specified_implementation"]
 	mix := [2]float64{0.75*edit[0] + 0.25*implementation[0], 0.75*edit[1] + 0.25*implementation[1]}
 	example := bytes.Replace(defaultPolicy, []byte("unclear = [0.50, 0.50]"), fmt.Appendf(nil, "unclear = [%.2f, %.2f]", mix[0], mix[1]), 1)
@@ -86,5 +86,45 @@ func TestConfiguredRoutingCutPoints(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRuleGraphEvaluatesSharedDependenciesInOrder(t *testing.T) {
+	// List the consumer first and require both direct and transitive access
+	// to scope. A zero score still supplies a choice and contributes weight.
+	base := string(defaultPolicy)
+	start := strings.Index(base, "[[rules]]")
+	bootstrap := strings.LastIndex(base, "[[rules]]")
+	reordered := base[:start] + base[bootstrap:] + "\n" + base[start:bootstrap]
+	updated := strings.NewReplacer(
+		`needs = ["scope"]`, `needs = ["scope", "followup"]`,
+		bootstrapCondition, "!task.has_prior_turn || (repo.is_new && followup.choice == 'unclear')",
+		followupCondition, "scope.choice == 'unclear'",
+		`id = "followup"`, "id = \"followup\"\n"+`needs = ["scope"]`,
+		"unclear = [0.50, 0.50]", "unclear = [0.0, 0.0]",
+	).Replace(reordered)
+	p, err := decodePolicy([]byte(updated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, _ := p.rubrics.evaluate("Build a CSV importer", repoFacts{isNew: true}, taskState{}, p.Models.ordinaryBindings)
+	if len(decision.path) != 3 || decision.path[0].id != "scope" || decision.path[1].id != "followup" ||
+		decision.path[2].id != "bootstrap" || decision.path[2].choice != "design_missing" ||
+		decision.weight != 5 || decision.totals != [2]float64{1.9, 1.8} {
+		t.Fatalf("unexpected dependency order or scores: %s", decision.explain())
+	}
+
+	// Even a condition with a true branch requires all declared dependencies.
+	withSkip := strings.Replace(updated, `id = "scope"`, "id = \"scope\"\nwhen = \"false\"", 1)
+	withSkip = strings.Replace(withSkip, `default_slot = "medium"`, `default_slot = "high"`, 1)
+	p, err = decodePolicy([]byte(withSkip))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, _ = p.rubrics.evaluate("Build a CSV importer", repoFacts{isNew: true}, taskState{}, p.Models.ordinaryBindings)
+	if decision.weight != 0 || decision.slot != "high" || decision.effort != "medium" || decision.path[2].scores != [2]float64{} ||
+		!strings.Contains(decision.explain(), "bootstrap · skipped (missing decision from scope) · weight 0") ||
+		!strings.Contains(decision.explain(), "C=unknown · R=unknown · total weight 0") {
+		t.Fatalf("unexpected result with missing dependency: %s", decision.explain())
 	}
 }

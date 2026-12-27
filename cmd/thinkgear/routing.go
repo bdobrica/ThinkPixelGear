@@ -1,74 +1,11 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
-
-type localRule struct {
-	id      string
-	weight  float64
-	choices map[string][2]float64
-}
-
-type localRubrics struct {
-	cuts            [2]float64
-	scope, followup localRule
-}
-
-func compileLocalRubrics(cuts [2]float64, rules map[string]rulePolicy) (localRubrics, error) {
-	scope, err := compileLocalRule(rules, "scope", "one_known_edit", "specified_implementation", "open_investigation", "unclear")
-	if err != nil {
-		return localRubrics{}, err
-	}
-	followup, err := compileLocalRule(rules, "followup", "known_fix", "investigation", "unclear")
-	if err != nil {
-		return localRubrics{}, err
-	}
-	if math.IsInf(scope.weight+followup.weight, 0) {
-		return localRubrics{}, errors.New("scope and followup weights must have a finite sum")
-	}
-	return localRubrics{cuts: cuts, scope: scope, followup: followup}, nil
-}
-
-func compileLocalRule(rules map[string]rulePolicy, id string, labels ...string) (localRule, error) {
-	rule, ok := rules[id]
-	if !ok {
-		return localRule{}, fmt.Errorf("rules must include %s", id)
-	}
-	result := localRule{id: id, weight: rule.Weight, choices: make(map[string][2]float64, len(labels))}
-	for _, label := range labels {
-		vector := rule.Choices[label]
-		if len(vector) < 2 || len(vector) == 3 && vector[2] > 0 {
-			return localRule{}, fmt.Errorf("rules.%s.choices must include an ordinary vector for %s", id, label)
-		}
-		result.choices[label] = [2]float64{vector[0], vector[1]}
-	}
-	return result, nil
-}
-
-type repoFacts struct {
-	readme, plan, todo bool
-}
-
-func (d disclosureCheck) repoFacts() repoFacts {
-	present := func(name string) bool {
-		for _, root := range d.roots {
-			if d.protects(filepath.Join(root, name)) {
-				return false
-			}
-		}
-		path := filepath.Join(d.roots[len(d.roots)-1], name)
-		info, err := os.Lstat(path)
-		return err == nil && info.Mode().IsRegular()
-	}
-	return repoFacts{readme: present("README.md"), plan: present("PLAN.md"), todo: present("TODO.md")}
-}
 
 type taskResolution uint8
 
@@ -90,6 +27,9 @@ type routeChoice struct {
 
 type ruleResult struct {
 	id, choice, skipped string
+	evidence            string
+	needs               []string
+	when                string
 	weight              float64
 	scores              [2]float64
 }
@@ -97,7 +37,7 @@ type ruleResult struct {
 type routeDecision struct {
 	id int
 	routeChoice
-	path            [2]ruleResult
+	path            []ruleResult
 	cuts            [2]float64
 	totals          [2]float64
 	weight          float64
@@ -109,8 +49,6 @@ type routeDecision struct {
 	settingsChanged bool
 	turn            hostTurn
 }
-
-const followupCondition = "same task with a prior turn"
 
 func (r routeChoice) String() string {
 	return fmt.Sprintf("%s slot · %s · %s effort (%s · %s)", r.slot, r.model, r.effort, r.rule, r.choice)
@@ -147,51 +85,93 @@ func scopeChoice(text string, repo repoFacts) string {
 func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, models ordinaryBindings) (routeDecision, taskState) {
 	text := strings.ToLower(strings.TrimSpace(prompt))
 	scope := scopeChoice(text, repo)
-	followup := prior.hasPriorTurn && continuationText.MatchString(text)
+	sameTask := continuationText.MatchString(text)
 	next := taskState{hasPriorTurn: true}
 	switch {
 	case scope == "open_investigation" || unresolvedText.MatchString(text):
 		next.resolution = openInvestigation
 	case scope == "one_known_edit" || knownText.MatchString(text):
 		next.resolution = knownFix
-	case followup:
+	case sameTask && prior.hasPriorTurn:
 		next.resolution = prior.resolution
 	}
 
-	decision := routeDecision{
-		cuts: r.cuts,
-		path: [2]ruleResult{
-			{id: r.scope.id, weight: r.scope.weight, choice: scope, scores: r.scope.choices[scope]},
-			{id: r.followup.id, weight: r.followup.weight},
-		},
+	facts := map[string]any{
+		"task.same_task": sameTask, "task.has_prior_turn": prior.hasPriorTurn,
 	}
-	followupResult := &decision.path[1]
-	decisiveRule, decisiveChoice := r.scope.id, scope
-	switch {
-	case !prior.hasPriorTurn:
-		followupResult.skipped = "no prior turn"
-	case !followup:
-		followupResult.skipped = "no same-task cue"
-	default:
-		choice := "unclear"
-		switch next.resolution {
-		case knownFix:
-			choice = "known_fix"
-		case openInvestigation:
-			choice = "investigation"
+	if !repo.profileMissing {
+		facts["repo.is_new"] = repo.isNew
+	}
+	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, 0, len(r.rules))}
+	var decisive ruleResult
+	for _, rule := range r.rules {
+		step := ruleResult{id: rule.id, needs: rule.needs, when: rule.when, weight: rule.weight}
+		step.skipped = rule.skipReason(facts, repo, prior)
+		if step.skipped != "" {
+			decision.path = append(decision.path, step)
+			continue
 		}
-		followupResult.choice = choice
-		followupResult.scores = r.followup.choices[choice]
-		if scope == "unclear" || (choice != "unclear" && r.followup.weight >= r.scope.weight) {
-			decisiveRule, decisiveChoice = r.followup.id, choice
+		switch rule.id {
+		case "scope":
+			step.choice = scope
+		case "followup":
+			step.choice = "unclear"
+			switch next.resolution {
+			case knownFix:
+				step.choice = "known_fix"
+			case openInvestigation:
+				step.choice = "investigation"
+			}
+		case "bootstrap":
+			step.choice, step.evidence = repo.bootstrapChoice()
+		}
+		step.scores = rule.choices[step.choice]
+		facts[rule.id+".choice"] = step.choice
+		decision.path = append(decision.path, step)
+		if decisive.id == "" || step.choice != "unclear" &&
+			(decisive.choice == "unclear" || step.weight >= decisive.weight) {
+			decisive = step
 		}
 	}
-	decision.routeChoice = routeChoice{rule: decisiveRule, choice: decisiveChoice}
-	decision.selectModel(models)
+	decision.routeChoice = routeChoice{rule: decisive.id, choice: decisive.choice}
+	decision.selectModel(models, r.defaultSlot)
 	return decision, next
 }
 
-func (d *routeDecision) selectModel(models ordinaryBindings) {
+func (r localRule) skipReason(facts map[string]any, repo repoFacts, prior taskState) string {
+	for _, dep := range r.needs {
+		if _, ok := facts[dep+".choice"]; !ok {
+			return "missing decision from " + dep
+		}
+	}
+	if r.condition == nil {
+		return ""
+	}
+	value, _, err := r.condition.Eval(facts)
+	if err != nil {
+		return "condition input unavailable"
+	}
+	if value.Value() == true {
+		return ""
+	}
+	if r.defaultCondition {
+		switch r.id {
+		case "followup":
+			if !prior.hasPriorTurn {
+				return "no prior turn"
+			}
+			return "no same-task cue"
+		case "bootstrap":
+			if !repo.isNew && !repo.profileMissing {
+				return "repository is established"
+			}
+			return "scope is one known edit"
+		}
+	}
+	return "condition is false"
+}
+
+func (d *routeDecision) selectModel(models ordinaryBindings, defaultSlot int) {
 	for _, step := range d.path {
 		if step.skipped != "" {
 			continue
@@ -211,16 +191,20 @@ func (d *routeDecision) selectModel(models ordinaryBindings) {
 		}
 	}
 	complexity, reasoning := d.scores[0], d.scores[1]
-	slot := 0
+	slot := defaultSlot
 	switch {
+	case d.weight == 0:
+		d.rule, d.choice = "router", "default_slot"
 	case complexity >= d.cuts[1]:
 		slot = 2
 	case complexity >= d.cuts[0]:
 		slot = 1
+	default:
+		slot = 0
 	}
 	binding := models.inOrder()[slot]
 	effort := binding.DefaultReasoning
-	if n := len(binding.ReasoningLevels); n > 0 {
+	if n := len(binding.ReasoningLevels); d.weight > 0 && n > 0 {
 		d.effortIndex, d.effortCount = min(n-1, int(reasoning*float64(n))), n
 		effort = binding.ReasoningLevels[d.effortIndex]
 	}

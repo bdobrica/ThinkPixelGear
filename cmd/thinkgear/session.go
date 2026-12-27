@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,8 @@ type promptSession struct {
 	sensitivePinned           bool
 	setupOrdinary             func(policy) error
 	policyPath                string
+	currentPolicy             policy
+	specifications            specificationCache
 	bindings                  ordinaryBindings
 	task                      taskState
 	lastDecision              routeDecision
@@ -175,7 +178,7 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	var current policy
 	if refresh {
 		var err error
-		current, err = readPolicy(s.policyPath)
+		current, err = s.reloadPolicy()
 		if err != nil {
 			_, err := fmt.Fprintln(out, "Held locally. "+err.Error())
 			return err
@@ -201,7 +204,7 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
 
-	recommendation, nextTask := current.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
+	recommendation, nextTask := current.rubrics.evaluate(input, s.disclosure.repoFacts(&s.specifications), s.task, s.bindings)
 	s.lastDecision = recommendation
 	s.nextDecisionID++
 	decision := &s.lastDecision
@@ -240,11 +243,24 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	return err
 }
 
+func (s *promptSession) reloadPolicy() (policy, error) {
+	data, err := os.ReadFile(s.policyPath)
+	if err == nil && s.currentPolicy.source != nil && bytes.Equal(data, s.currentPolicy.source) {
+		return s.currentPolicy, nil
+	}
+	loaded, err := decodePolicyFile(s.policyPath, data, err)
+	if err == nil {
+		s.currentPolicy = loaded
+	}
+	return loaded, err
+}
+
 func (s *promptSession) requestPrivacy() string {
 	s.closeOrdinary()
 	s.privateRequested = true
 	s.sensitiveOnce, s.sensitivePinned = false, false
 	s.task, s.lastDecision = taskState{}, routeDecision{}
+	s.specifications = specificationCache{}
 	return "Held locally. " + privateHold
 }
 

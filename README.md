@@ -78,7 +78,12 @@ For the investigative follow-up, `/why` might show the following path for decisi
 
 The explanation also shows the configured cutoffs, any override and the requested, configured and observed model. Missing host evidence appears as `unknown`. Change a rule and compare `thinkgear tree` with `thinkgear explain t42`. The old decision still shows the policy that ran.
 
-Try “Build a CSV importer” in an empty directory, then in one with a README, plan and TODO specifying the schema and tests. Inspect the `bootstrap` branch. The blank project should favor high and the specified one medium.
+Try “Build a CSV importer” in an empty checkout, then try it in a fresh session after adding these two files to the same checkout.
+
+- `PLAN.md` with “The CSV schema names the id and email columns.”
+- `TODO.md` with “Verify a row with no id exits with status 2.”
+
+With the bundled policy, the empty project selects high and the specified project selects medium. Enter `/why` after each turn to see the bootstrap choice. A narrow README typo skips bootstrap and adds zero weight from that branch.
 
 Ordinary history stays local and omits prompts, file contents and keys. Set `history_turns = 0` under `[inspection]` to keep only the in-session view. Private turns never enter the saved history or watch stream.
 
@@ -148,6 +153,6 @@ Outside private mode, a switch from OpenAI to Z.ai needs a different Codex threa
 
 ## Adjust the policy
 
-Edit the weights and named score vectors for `scope` and `followup`, or change `router.complexity_cuts`. Run `thinkgear config validate` and `thinkgear tree` to check the edited policy. A running session uses the policy on the next ordinary prompt and holds that prompt if the file is invalid. `/why` shows the weights and cuts used for the last decision.
+Edit the weights and named score vectors for `scope`, `followup` and `bootstrap`, or change `router.complexity_cuts`. Use `needs` to declare rule dependencies and `when` to gate a branch on [routing facts and dependency choices](PLAN.md#compound-rules). Run `thinkgear config validate` and `thinkgear tree` to check the edited policy. A running session uses the policy on the next ordinary prompt and holds that prompt if the file is invalid. `/why` shows the branches, weights and cuts used for the last decision.
 
 In the [worked example](PLAN.md#score-calculation), reducing the follow-up weight from 2 to 1 changes both model and effort. The [inspection guide](PLAN.md#inspect-the-decision-tree) explains what each view records. The [implementation checklist](TODO.md) gives a quick trial for each milestone. [AGENTS.md](AGENTS.md) describes the local development workflow.

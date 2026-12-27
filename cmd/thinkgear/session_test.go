@@ -24,6 +24,9 @@ func TestCodexStrictHoldsAfterRemap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("Example: --timeout 10\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile("cli.go", []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	log := filepath.Join(dir, "rpc.log")
 	t.Setenv("PATH", dir)
 	t.Setenv("GEAR_FIXTURE_LOG", log)
@@ -136,7 +139,9 @@ func TestTreeRunsOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{
-		"scope · always · weight 1", "followup · same task with a prior turn · weight 2",
+		"scope · always · weight 1", "followup · task.same_task && task.has_prior_turn · weight 2",
+		"bootstrap · repo.is_new && scope.choice !=", "Needs scope", "Inputs prompt_summary, specification_summary",
+		"Skipped rules add zero weight.",
 		"one_known_edit", "C=0.1 R=0.2", "high >= 0.66", "openai/gpt-6-luna",
 	} {
 		if !strings.Contains(out.String(), line) {
@@ -159,7 +164,7 @@ func TestTreeRunsOffline(t *testing.T) {
 	if err := runCommand("tree", path, strings.NewReader(""), &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"followup · same task with a prior turn · weight 1.5", "C=0.25 R=0.4", "medium [0.25, 0.75) · high >= 0.75"} {
+	for _, line := range []string{"followup · task.same_task && task.has_prior_turn · weight 1.5", "C=0.25 R=0.4", "medium [0.25, 0.75) · high >= 0.75"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("missing %q from configured tree", line)
 		}

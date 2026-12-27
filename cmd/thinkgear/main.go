@@ -128,6 +128,7 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		privateRequested: command == "codex --private",
 		singleRequest:    command == "codex --single-request",
 		policyPath:       path,
+		currentPolicy:    p,
 		cwd:              cwd,
 	}
 	defer session.closeOrdinary()

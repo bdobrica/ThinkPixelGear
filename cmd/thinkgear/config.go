@@ -226,6 +226,13 @@ func decodePolicy(data []byte) (policy, error) {
 	if len(cuts) != 2 || !(0 < cuts[0] && cuts[0] < cuts[1] && cuts[1] < 1) {
 		return p, errors.New("router.complexity_cuts must contain two increasing scores strictly between 0 and 1")
 	}
+	if p.Router.DefaultSlot == "" {
+		p.Router.DefaultSlot = "medium"
+	}
+	defaultSlot := slices.Index(ordinarySlots[:], p.Router.DefaultSlot)
+	if defaultSlot < 0 {
+		return p, errors.New("router.default_slot must be low, medium or high")
+	}
 	for _, field := range []struct {
 		name  string
 		value float64
@@ -239,9 +246,9 @@ func decodePolicy(data []byte) (policy, error) {
 			return p, fmt.Errorf("%s must be in [0, 1]", field.name)
 		}
 	}
-	rules := make(map[string]rulePolicy, len(p.Rules))
+	ruleIDs := make(map[string]bool, len(p.Rules))
 	for i, rule := range p.Rules {
-		if !validBindingValue(rule.ID) || rules[rule.ID].ID != "" {
+		if !validBindingValue(rule.ID) || ruleIDs[rule.ID] {
 			return p, fmt.Errorf("rules entry %d must have a unique, nonempty id", i+1)
 		}
 		if !(rule.Weight > 0) || math.IsInf(rule.Weight, 0) {
@@ -263,10 +270,15 @@ func decodePolicy(data []byte) (policy, error) {
 				}
 			}
 		}
-		rules[rule.ID] = rule
+		ruleIDs[rule.ID] = true
+	}
+	for _, id := range []string{"scope", "followup"} {
+		if !ruleIDs[id] {
+			return p, fmt.Errorf("rules must include %s", id)
+		}
 	}
 	var err error
-	p.rubrics, err = compileLocalRubrics([2]float64(cuts), rules)
+	p.rubrics, err = compileLocalRubrics([2]float64(cuts), defaultSlot, p.Rules)
 	if err != nil {
 		return p, err
 	}

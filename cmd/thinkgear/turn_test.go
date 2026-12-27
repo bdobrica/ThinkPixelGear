@@ -25,6 +25,9 @@ func TestCodexSessionSubmitsOncePerTurn(t *testing.T) {
 	if err := os.WriteFile("README.md", []byte("Example: --timeout 10\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile("cli.go", []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", dir)
 	catalog, err := json.Marshal([]catalogModel{
 		testCatalogModel("gpt-6-luna", "medium", "low", "medium", "high"),
@@ -142,14 +145,15 @@ done
 					inputAfterPolicyEdit(path, edits.Replace(string(defaultPolicy)), secondTurn),
 				)
 				model, effort = "gpt-6.2-sol", "medium"
-				followupExplanation = "followup · investigation · weight 1 · C=0.35 R=0.4\n  C=1.15 / 2 = 0.575 · R=1.2 / 2 = 0.6"
+				followupExplanation = "followup · investigation · weight 1 · C=0.35 R=0.4"
 			}
 			var out, diagnostics bytes.Buffer
 			if err := runCommand(trial.command, path, input, &out, &diagnostics); err != nil {
 				t.Fatal(err)
 			}
 			if trial.editPolicy && (!strings.Contains(out.String(), "router.complexity_cuts must contain two increasing scores") ||
-				strings.Count(out.String(), "Decision t1 · low slot") != 2 || !strings.Contains(out.String(), "high >= 0.7")) {
+				strings.Count(out.String(), "Decision t1 · low slot") != 2 || !strings.Contains(out.String(), "high >= 0.7") ||
+				!strings.Contains(out.String(), "C=1.15 / 2 = 0.575 · R=1.2 / 2 = 0.6")) {
 				t.Fatalf("expected invalid edit hold, original decision and revised cuts: %s", &out)
 			}
 			for _, text := range []string{

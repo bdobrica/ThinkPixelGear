@@ -146,6 +146,40 @@ func TestPolicyRejectsInvalidRoutingConfig(t *testing.T) {
 	}
 }
 
+func TestPolicyRejectsInvalidRuleGraph(t *testing.T) {
+	const scope = "id = \"scope\""
+	const needs = "needs = [\"scope\"]"
+	const when = "when = \"repo.is_new && scope.choice != 'one_known_edit'\""
+	const inputs = "inputs = [\"prompt_summary\", \"specification_summary\"]"
+	for _, trial := range []struct {
+		name, from, to, diagnostic string
+	}{
+		{"missing input", inputs, "inputs = [\"prompt_summary\"]", "missing specification_summary"},
+		{"unknown input", inputs, `inputs = ["prompt_summary", "synthetic-secret-marker"]`, "unknown or duplicate input"},
+		{"missing dependency", needs, `needs = ["synthetic-secret-marker"]`, "references a missing rule"},
+		{"duplicate edge", needs, `needs = ["scope", "scope"]`, "duplicate dependency"},
+		{"self cycle", needs, `needs = ["bootstrap"]`, "cyclic dependency"},
+		{"indirect cycle", scope, scope + "\n" + `needs = ["bootstrap"]`, "cyclic dependency"},
+		{"undeclared edge", needs, `needs = []`, "undeclared rule dependency"},
+		{"unknown fact", when, `when = "repo.synthetic_secret_marker"`, "unknown condition input"},
+		{"unknown choice", when, `when = "scope.choice != 'synthetic-secret-marker'"`, "unknown dependency choice"},
+		{"non-Boolean", when, `when = "scope.choice"`, "well-typed Boolean expression"},
+		{"wrong types", when, `when = "repo.is_new == scope.choice"`, "well-typed Boolean expression"},
+		{"function call", when, `when = "scope.choice.matches('unclear')"`, "unsupported CEL"},
+		{"macro", when, `when = "[true].exists(x, x)"`, "unsupported CEL"},
+		{"nested", when, `when = "` + strings.Repeat("(", 90) + "true" + strings.Repeat(")", 90) + `"`, "invalid or oversized CEL"},
+		{"oversized", when, `when = "` + strings.Repeat("true && ", 80) + `true"`, "invalid or oversized CEL"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			data := bytes.Replace(defaultPolicy, []byte(trial.from), []byte(trial.to), 1)
+			if _, err := decodePolicy(data); err == nil || !strings.Contains(err.Error(), trial.diagnostic) ||
+				strings.Contains(err.Error(), "synthetic-secret-marker") {
+				t.Fatalf("validation returned %v, want %q without raw config values", err, trial.diagnostic)
+			}
+		})
+	}
+}
+
 func TestConcurrentPolicyInitialization(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "thinkgear", "thinkgear.toml")
 	for range 4 {

@@ -28,17 +28,18 @@ func printTree(out io.Writer, explicitPath string) error {
 
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "Configured routing tree (local)")
-	for _, rule := range []localRule{p.rubrics.scope, p.rubrics.followup} {
-		condition := "always"
-		if rule.id == p.rubrics.followup.id {
-			condition = followupCondition
+	for _, rule := range p.rubrics.rules {
+		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.id, ruleCondition(rule.when), rule.weight)
+		if len(rule.needs) > 0 {
+			fmt.Fprintf(table, "    Needs %s\n", strings.Join(rule.needs, ", "))
 		}
-		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.id, condition, rule.weight)
+		fmt.Fprintf(table, "    Inputs %s\n", strings.Join(rule.inputs, ", "))
 		for _, label := range slices.Sorted(maps.Keys(rule.choices)) {
 			vector := rule.choices[label]
 			fmt.Fprintf(table, "    %s\tC=%g R=%g\n", label, vector[0], vector[1])
 		}
 	}
+	fmt.Fprintf(table, "Skipped rules add zero weight. Default slot with no contributing rules · %s\n", ordinarySlots[p.rubrics.defaultSlot])
 	fmt.Fprintln(table, cutSummary(p.rubrics.cuts))
 	for i, binding := range p.Models.inOrder() {
 		efforts := strings.Join(binding.ReasoningLevels, ", ")
@@ -53,6 +54,13 @@ func printTree(out io.Writer, explicitPath string) error {
 	return table.Flush()
 }
 
+func ruleCondition(when string) string {
+	if when == "" {
+		return "always"
+	}
+	return when
+}
+
 func cutSummary(cuts [2]float64) string {
 	return fmt.Sprintf("Complexity cuts · low < %g · medium [%g, %g) · high >= %g", cuts[0], cuts[0], cuts[1], cuts[1])
 }
@@ -62,15 +70,30 @@ func (d routeDecision) explain() string {
 	fmt.Fprintf(&out, "Decision t%d · %s", d.id, d.String())
 	for _, step := range d.path {
 		if step.skipped != "" {
-			fmt.Fprintf(&out, "\n  %s · skipped (%s)", step.id, step.skipped)
-			continue
+			fmt.Fprintf(&out, "\n  %s · skipped (%s) · weight 0", step.id, step.skipped)
+		} else {
+			fmt.Fprintf(&out, "\n  %s · %s · weight %g · C=%g R=%g", step.id, step.choice, step.weight, step.scores[0], step.scores[1])
 		}
-		fmt.Fprintf(&out, "\n  %s · %s · weight %g · C=%g R=%g", step.id, step.choice, step.weight, step.scores[0], step.scores[1])
+		if len(step.needs) > 0 {
+			fmt.Fprintf(&out, " · needs %s", strings.Join(step.needs, ", "))
+		}
+		if step.when != "" {
+			fmt.Fprintf(&out, " · when %s", step.when)
+		}
+		if step.evidence != "" {
+			fmt.Fprintf(&out, " · %s", step.evidence)
+		}
 	}
-	fmt.Fprintf(&out, "\n  C=%.6g / %g = %.6g · R=%.6g / %g = %.6g", d.totals[0], d.weight, d.scores[0], d.totals[1], d.weight, d.scores[1])
+	if d.weight == 0 {
+		fmt.Fprint(&out, "\n  C=unknown · R=unknown · total weight 0")
+	} else {
+		fmt.Fprintf(&out, "\n  C=%.6g / %g = %.6g · R=%.6g / %g = %.6g", d.totals[0], d.weight, d.scores[0], d.totals[1], d.weight, d.scores[1])
+	}
 	fmt.Fprintf(&out, "\n  %s", cutSummary(d.cuts))
 	if d.effortCount > 0 {
 		fmt.Fprintf(&out, "\n  Effort ladder index %d (zero-based, %d levels)", d.effortIndex, d.effortCount)
+	} else if d.weight == 0 {
+		fmt.Fprint(&out, "\n  Default slot and effort")
 	} else {
 		fmt.Fprint(&out, "\n  Fixed or catalog-default effort")
 	}

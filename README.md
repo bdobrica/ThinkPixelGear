@@ -104,6 +104,8 @@ With the bundled policy, two `/stuck` results on the same task raise the complex
 
 On a same-task follow-up near a slot boundary, ThinkPixelGear can keep the previous model and choose a fresh effort from its ladder. By default this requires at least 16,000 cached input tokens reported by Codex less than five minutes ago. `/why` and `thinkgear explain` show the score-based slot and why the cache rule kept or skipped the previous model. Set `downgrade_margin = 0` under `[switching]` to disable retention.
 
+After Codex compacts a turn, its token usage appears as `unknown` until Codex reports a newer cumulative total with valid usage. The compacted turn is ineligible for cache retention on the next prompt.
+
 ## Observe stock Codex
 
 From a stable installation of the ThinkPixelGear binary, run `thinkgear install codex`. In Codex, open `/hooks` and review and trust the ThinkPixelGear command. The registration is in `$CODEX_HOME/hooks.json` or `~/.codex/hooks.json`. [Codex hook review](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)

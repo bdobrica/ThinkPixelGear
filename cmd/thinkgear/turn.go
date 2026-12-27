@@ -60,7 +60,6 @@ type liveTurn struct {
 	reroute         modelReroute
 	usage           *turnUsage
 	usageTotal      *int64
-	usageBaseline   *int64
 	usageAt         time.Time
 	compacted       bool
 	rerouted        bool
@@ -104,7 +103,7 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 	turn := liveTurn{
 		server: s, threadID: params.ThreadID, out: out, approvalNumber: approvalNumber,
 		streamed: make(map[string]bool), fileChanges: make(map[string]json.RawMessage),
-		private: opts.private, onMessage: opts.onMessage, usageBaseline: opts.usageBaseline,
+		private: opts.private, onMessage: opts.onMessage, usageTotal: opts.usageBaseline,
 	}
 	queued, err := turn.waitForStart(requestID, interrupt)
 	if err != nil {
@@ -282,7 +281,7 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 	}
 	switch msg.Method {
 	case "thread/compacted":
-		t.compacted = true
+		t.markCompaction()
 	case "model/rerouted":
 		t.rerouted = true
 		var reroute modelReroute
@@ -293,7 +292,7 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		t.observeUsage(msg.Params)
 	case "item/started":
 		if event.Item.Type == "contextCompaction" {
-			t.compacted = true
+			t.markCompaction()
 		}
 		if event.Item.Type == "fileChange" {
 			t.fileChanges[event.Item.ID] = event.Item.Changes
@@ -308,7 +307,7 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 	case "item/completed":
 		delete(t.fileChanges, event.Item.ID)
 		if event.Item.Type == "contextCompaction" {
-			t.compacted = true
+			t.markCompaction()
 		}
 		if event.Item.Type == "agentMessage" {
 			if t.onMessage != nil {
@@ -324,6 +323,11 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 	return "", nil
 }
 
+func (t *liveTurn) markCompaction() {
+	t.compacted = true
+	t.usage, t.usageAt = nil, time.Time{}
+}
+
 func (t *liveTurn) observeUsage(params json.RawMessage) {
 	var report struct {
 		TokenUsage struct {
@@ -337,34 +341,34 @@ func (t *liveTurn) observeUsage(params json.RawMessage) {
 			} `json:"total"`
 		} `json:"tokenUsage"`
 	}
-	prior := t.usageTotal
-	if prior == nil {
-		prior = t.usageBaseline
-	}
-	t.usageBaseline = nil
 	if json.Unmarshal(params, &report) != nil {
-		t.usageAt, t.usageTotal = time.Time{}, nil
+		t.usageAt = time.Time{}
 		return
 	}
 	total, last := report.TokenUsage.Total.Tokens, report.TokenUsage.Last
 	validLast := last.Input != nil && last.Cached != nil && last.Output != nil &&
 		*last.Cached >= 0 && *last.Cached <= *last.Input && *last.Output >= 0
-	if total != nil && *total < 0 {
-		total = nil
-	}
-	t.usageTotal = total
 	if !validLast {
 		t.usageAt = time.Time{}
-		return
 	}
-	// Codex can report the previous request's counts under a new turn ID.
-	// An unchanged total cannot establish a fresh reading or renew its age.
-	if prior != nil && total != nil && *total == *prior {
+	advanced := false
+	if total != nil && *total >= 0 {
+		// Codex can repeat counts from earlier requests. Keep the highest
+		// reported total even while the latest request's usage is unknown.
+		if prior := t.usageTotal; prior != nil {
+			if *total <= *prior {
+				return
+			}
+			advanced = true
+		}
+		t.usageTotal = total
+	}
+	if !validLast || t.compacted && !advanced {
 		return
 	}
 	t.usage = &turnUsage{Input: *last.Input, Cached: *last.Cached, Output: *last.Output}
 	t.usageAt = time.Time{}
-	if prior != nil && total != nil && *total > *prior {
+	if advanced {
 		t.usageAt = time.Now()
 	}
 }

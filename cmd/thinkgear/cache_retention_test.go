@@ -115,7 +115,7 @@ func TestCacheRetention(t *testing.T) {
 }
 
 func TestCacheUsageEvents(t *testing.T) {
-	turn := liveTurn{threadID: "thread", id: "turn", usageBaseline: new(int64)}
+	turn := liveTurn{threadID: "thread", id: "turn", usageTotal: new(int64)}
 	notify := func(method, ids, fields string) {
 		t.Helper()
 		if _, err := turn.handleEvent(rpcMessage{Method: method, Params: json.RawMessage("{" + ids + "," + fields + "}")}); err != nil {
@@ -148,7 +148,7 @@ func TestCacheUsageEvents(t *testing.T) {
 		t.Fatal("missing last usage left older data eligible")
 	}
 	change := int64(35012)
-	turn = liveTurn{threadID: "thread", id: "turn", usageBaseline: &change}
+	turn = liveTurn{threadID: "thread", id: "turn", usageTotal: &change}
 	notify(method, matching, last)
 	if !turn.usageAt.IsZero() || turn.usage != nil {
 		t.Fatal("previous turn's usage was attributed to the current turn")
@@ -162,10 +162,17 @@ func TestCacheUsageEvents(t *testing.T) {
 		{"item/started", `"item":{"type":"contextCompaction"}`},
 		{"item/completed", `"item":{"type":"contextCompaction"}`},
 	} {
-		turn.compacted = false
+		turn = liveTurn{threadID: "thread", id: "turn", usageTotal: new(int64)}
+		notify(method, matching, last)
 		notify(trial.method, matching, trial.fields)
-		if !turn.compacted {
-			t.Fatalf("%s did not mark compaction", trial.method)
+		notify(method, matching, strings.Replace(last, "35012", "35011", 1))
+		notify(method, matching, last)
+		if !turn.compacted || turn.usage != nil || !turn.usageAt.IsZero() {
+			t.Fatalf("%s left stale usage after compaction", trial.method)
+		}
+		notify(method, matching, strings.Replace(last, "35012", "70024", 1))
+		if turn.usage == nil || turn.usageAt.IsZero() {
+			t.Fatalf("%s suppressed fresh usage after compaction", trial.method)
 		}
 	}
 }

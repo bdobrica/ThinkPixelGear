@@ -72,6 +72,21 @@ func TestSessionCheckpointScopeAndReset(t *testing.T) {
 	if result := s.resetTask(); !strings.HasPrefix(result, "Task state reset.") || s.task.hasPriorTurn {
 		t.Fatal(result)
 	}
+	interrupted := errors.New("interrupted checkpoint write")
+	const partial = `{"version":1,"id":`
+	err = publishStateFile(c.path, func(f *os.File) error {
+		if _, err := f.WriteString(partial); err != nil {
+			return err
+		}
+		return interrupted
+	})
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("checkpoint write failure: %v", err)
+	}
+	// A process exit before rename can leave the temporary file behind.
+	if err := os.WriteFile(c.path+".tmp", []byte(partial), 0600); err != nil {
+		t.Fatal(err)
+	}
 	s.closeOrdinary()
 	reopened, err := lockSessionCheckpoint(d, id, false)
 	if err != nil {
@@ -196,9 +211,10 @@ func TestResumedTaskUsesCurrentClassifierPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account := providerTestResult(t, 1, map[string]bool{"requiresOpenaiAuth": false})
 	hostConfig := providerTestResult(t, 2, map[string]any{"config": map[string]string{"model_provider": "openai"}})
-	host := func(replies string, sent io.Writer) *appServer {
+	host := func(userID, replies string, sent io.Writer) *appServer {
+		account := providerTestResult(t, 1, map[string]any{"requiresOpenaiAuth": true, "userId": userID,
+			"account": map[string]string{"type": "chatgpt", "email": "fixture@example.invalid", "planType": "plus"}})
 		server := newAppServer(strings.NewReader(account+hostConfig+replies), sent)
 		server.codexHome = dir
 		server.close = func() {
@@ -211,7 +227,7 @@ func TestResumedTaskUsesCurrentClassifierPermissions(t *testing.T) {
 	first := promptSession{cwd: repo, disclosure: d, currentPolicy: p, saveSession: true}
 	defer first.closeOrdinary()
 	opened := providerTestOpened(&first, checkpointThread, "openai", "", "gpt-6-luna", "low", false)
-	first.server = host(providerTestResult(t, 3, opened), io.Discard)
+	first.server = host("synthetic-original-user", providerTestResult(t, 3, opened), io.Discard)
 	if err := first.ensureIdleThread(); err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +236,19 @@ func TestResumedTaskUsesCurrentClassifierPermissions(t *testing.T) {
 	first.saveCheckpoint(io.Discard)
 	id := first.checkpoint.record.ID
 	first.closeOrdinary()
+
+	var rejectedRPC bytes.Buffer
+	rejected := promptSession{cwd: repo, policyPath: path}
+	defer rejected.closeOrdinary()
+	rejected.setupOrdinary = func(policy) error {
+		rejected.server = host("synthetic-other-user", "", &rejectedRPC)
+		return nil
+	}
+	if err := rejected.resumeOrdinary(id); err == nil || !strings.Contains(err.Error(), "account scope") ||
+		strings.Contains(err.Error(), "synthetic-") {
+		t.Fatalf("changed account should hold the saved thread without disclosing identity: %v", err)
+	}
+	providerTestCalls(t, &rejectedRPC, "account/read", "config/read")
 
 	// Revoking one field leaves the saved conversation eligible for resume,
 	// but neither rule can send its state under the new permission.
@@ -246,7 +275,7 @@ func TestResumedTaskUsesCurrentClassifierPermissions(t *testing.T) {
 			providerTestRead(t, 5, &resumed, checkpointThread, "openai", "", "gpt-6.2-astra", "high", false) +
 			`{"id":6,"result":{"turn":{"id":"11111111-2222-4333-8444-777777777777","status":"inProgress"}}}` + "\n" +
 			`{"method":"turn/completed","params":{"threadId":"` + checkpointThread + `","turn":{"id":"11111111-2222-4333-8444-777777777777","status":"completed"}}}` + "\n"
-		resumed.server = host(replies, &sent)
+		resumed.server = host("synthetic-original-user", replies, &sent)
 		return nil
 	}
 	if err := resumed.resumeOrdinary(id); err != nil {

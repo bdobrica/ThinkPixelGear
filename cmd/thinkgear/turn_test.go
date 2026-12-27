@@ -76,7 +76,10 @@ while IFS= read -r line; do
             printf '{"id":%s,"result":{"turn":{"id":"turn-2","status":"inProgress"}}}\n' "$id"
             printf '%s\n' '{"method":"model/rerouted","params":{"threadId":"fixture-thread","turnId":"turn-1","fromModel":"gpt-6-luna","toModel":"stale-model"}}'
             printf '%s\n' '{"method":"model/rerouted","params":{"threadId":"foreign-thread","turnId":"turn-2","fromModel":"gpt-6.2-astra","toModel":"foreign-model"}}'
-            printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-2","tokenUsage":{"last":{"inputTokens":23,"cachedInputTokens":0,"outputTokens":7}}}}'
+            usage='{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-2","tokenUsage":{"last":{"inputTokens":23,"cachedInputTokens":0,"outputTokens":7},"total":{"totalTokens":158}}}}'
+            printf '%s\n' "$usage"
+            printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-2","item":{"id":"compact","type":"contextCompaction"}}}'
+            printf '%s\n' "$usage"
             printf '%s\n' '{"id":44,"method":"item/commandExecution/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-2","itemId":"cancel-cmd","cwd":"/sample/repo","command":"printf cancel"}}'
             ;;
           *) exit 8;;
@@ -90,7 +93,7 @@ while IFS= read -r line; do
         printf '%s\n' '{"id":43,"method":"item/fileChange/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"patch"}}'
         ;;
       *'"id":43,'*)
-        printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":101,"cachedInputTokens":80,"outputTokens":15},"total":{"inputTokens":111,"cachedInputTokens":80,"outputTokens":17}}}}'
+        printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":101,"cachedInputTokens":80,"outputTokens":15},"total":{"totalTokens":128}}}}'
         printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":222,"outputTokens":22}}}}'
         printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"foreign-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":333,"cachedInputTokens":300,"outputTokens":33}}}}'
         printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"patch","type":"fileChange"}}}'
@@ -183,7 +186,7 @@ done
 				"Decision t2", "Cancellation requested",
 				followupExplanation,
 				"Observed · gpt-6.2-sol (Codex reported a reroute from gpt-6-luna; effort unknown)\n  Latest token usage · 101 input (80 cached) · 15 output",
-				"Observed · unknown\n  Latest token usage · 23 input (0 cached) · 7 output",
+				"Observed · unknown\n  Latest token usage · unknown",
 			} {
 				if !strings.Contains(out.String(), text) {
 					t.Errorf("missing %q in %s", text, &out)
@@ -277,14 +280,21 @@ done
 				var saved bytes.Buffer
 				if code := run([]string{"--config", path, "explain", "--last"}, &saved, &diagnostics); code != 0 ||
 					!strings.Contains(saved.String(), followupExplanation) ||
-					!strings.Contains(saved.String(), "interrupted.") || !strings.Contains(saved.String(), "23 input (0 cached) · 7 output") ||
+					!strings.Contains(saved.String(), "interrupted.") ||
+					!strings.Contains(saved.String(), "Observed · unknown\n  Latest token usage · unknown") ||
 					!strings.Contains(saved.String(), "User outcome · stuck") {
 					t.Fatalf("latest explanation failed (%d): %s %s", code, &saved, &diagnostics)
 				}
 				firstRecord, err := readDecisionRecord(journal, "t1")
-				if err != nil || firstRecord.Outcome != outcomeAccepted || !strings.Contains(out.String(), "Saved as "+firstRecord.id()) ||
+				if err != nil || firstRecord.Requested.Model != "gpt-6-luna" || firstRecord.Reroute == nil ||
+					firstRecord.Reroute.To != "gpt-6.2-sol" || firstRecord.Outcome != outcomeAccepted ||
+					!strings.Contains(out.String(), "Saved as "+firstRecord.id()) ||
 					!strings.Contains(out.String(), "User outcome · accepted") {
-					t.Fatalf("missing first decision ID: %v", err)
+					t.Fatalf("missing first decision evidence: %v", err)
+				}
+				if trial.command == "codex" && (firstRecord.Configured == nil || *firstRecord.Configured != firstRecord.Requested) ||
+					trial.command == "codex --single-request" && firstRecord.Configured != nil {
+					t.Fatalf("incorrect settings evidence: %+v", firstRecord.Configured)
 				}
 				saved.Reset()
 				if code := run([]string{"--config", path, "explain", firstRecord.id()}, &saved, &diagnostics); code != 0 ||

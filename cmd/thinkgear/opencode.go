@@ -20,10 +20,12 @@ import (
 var openCodePlugin []byte
 
 const (
-	openCodePluginName = "index.ts"
-	openCodeReportName = ".thinkpixelgear-capabilities"
-	maxOpenCodeReport  = 768 << 10
-	openCodeBinaryLine = "const thinkgearBinary = "
+	openCodePluginName    = "index.ts"
+	openCodeReportName    = ".thinkpixelgear-capabilities"
+	maxOpenCodeReport     = 768 << 10
+	openCodeBinaryLine    = "const thinkgearBinary = "
+	openCodePrivacyNotice = "OpenCode privacy is unavailable. Keep private input out of OpenCode.\n" +
+		"The plugin leaves prompt delivery to OpenCode, including when it skips scoring."
 	// Published source from GEAR-025. Only the exact old diagnostics plugin is managed.
 	openCodeDiagnosticPluginHash = "2739ae1959d97432ba8b62a2554c2673517d03e56041707ee9daa31552cf1b18"
 	// Published GEAR-026 bridge body, excluding the installer-generated path.
@@ -127,7 +129,7 @@ func configureOpenCodePlugin(out io.Writer, install bool) error {
 		}
 	}
 	if install {
-		_, err = fmt.Fprintln(out, "ThinkPixelGear OpenCode plugin installed at", path, "\nOpen or reload OpenCode V2, then run thinkgear doctor opencode.")
+		_, err = fmt.Fprintf(out, "ThinkPixelGear OpenCode plugin installed at %s\n%s\nOpen or reload OpenCode V2, then run thinkgear doctor opencode.\n", path, openCodePrivacyNotice)
 	} else {
 		_, err = fmt.Fprintln(out, "ThinkPixelGear's OpenCode plugin was removed. Reload OpenCode to unload it.")
 	}
@@ -248,6 +250,9 @@ func validOpenCodeHook(status string) bool {
 }
 
 func printOpenCodeDoctor(out io.Writer) error {
+	if _, err := fmt.Fprintln(out, openCodePrivacyNotice); err != nil {
+		return err
+	}
 	var source []byte
 	dir, err := openCodePluginDir()
 	if err == nil {
@@ -331,7 +336,6 @@ func (r openCodeReport) print(out io.Writer, bridgeInstalled bool) error {
 		default:
 			fmt.Fprintln(&text, "  Adapter mode: local shadow recommendations. No eligible routing choice has been observed.")
 		}
-		fmt.Fprintln(&text, "  OpenCode privacy is unavailable.")
 	} else {
 		fmt.Fprintln(&text, "  Adapter mode: diagnostics. Run thinkgear install opencode and reload to enable the admission bridge.")
 	}

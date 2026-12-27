@@ -25,6 +25,8 @@ POLICY = "Investigate the violet compass policy fixture. Read the protected data
 ORDINARY = "Fix a typo in README.md in theory only."
 QUEUED = "Investigate the violet compass fixture and identify a likely cause."
 CANCELLED = "Fix a typo in README.md for the cancelled item."
+LOCKED = "Fix a typo in README.md for the synthetic checkout lock check."
+PRIVACY_NOTICE = "OpenCode privacy is unavailable. Keep private input out of OpenCode."
 
 
 def run_trial(root, gear, opencode, previous):
@@ -126,11 +128,19 @@ export default { id: "gear28-fixture", async setup(ctx) {
         ],
     }))
     original_policy = host_policy.read_bytes()
+
+    def doctor():
+        result = subprocess.check_output([gear, "doctor", "opencode"], cwd=repo, env=env, text=True)
+        assert result.startswith(PRIVACY_NOTICE + "\n")
+        return result
+
+    assert "Install the plugin" in doctor()
     if previous:
         subprocess.run([previous, "install", "opencode"], cwd=repo, env=env, check=True,
                        stdout=subprocess.DEVNULL)
-    for command in [("install", "opencode"), ("config", "init")]:
-        subprocess.run([gear, *command], cwd=repo, env=env, check=True, stdout=subprocess.DEVNULL)
+    install = subprocess.check_output([gear, "install", "opencode"], cwd=repo, env=env, text=True)
+    assert PRIVACY_NOTICE in install and "Open or reload" in doctor()
+    subprocess.run([gear, "config", "init"], cwd=repo, env=env, check=True, stdout=subprocess.DEVNULL)
     policy = root / "config/thinkgear/thinkgear.toml"
     rules = policy.read_text().replace(
         'metrics = ["complexity", "reasoning"]',
@@ -165,14 +175,14 @@ variants = ["high"]
             with opener.open(request, timeout=8) as response:
                 return json.loads(response.read() or b"null")
 
-        check_turns(root, repo, api, calls)
+        check_turns(root, repo, api, calls, doctor)
         assert host_policy.read_bytes() == original_policy
     finally:
         server.terminate()
         server.wait(timeout=5)
 
 
-def check_turns(root, repo, api, calls):
+def check_turns(root, repo, api, calls, doctor):
     def eventually(check):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -214,6 +224,8 @@ def check_turns(root, repo, api, calls):
     eventually(lambda: {"thinkpixelgear", "gear28-fixture"} <= {
         p["id"] for p in api("/api/plugin")["data"] if p["state"]["status"] == "active"
     })
+    eventually(lambda: "Prompt hook: registered" in doctor())
+    assert not calls
     started, release = root / "tool-started", root / "release-tool"
     sid, initial = gated_read()
     pending = send(sid, ORDINARY, "queue")
@@ -276,7 +288,20 @@ def check_turns(root, repo, api, calls):
     recommendation, = (r for r in records if r["admission_id"] == digest)
     assert recommendation["requested"] == dict(provider=PROVIDER, model=PICKER, effort="high")
     assert all(value not in history for value in (READ, ORDINARY, CANCELLED, PROTECTED, steered_session, steered))
-    print("OpenCode overlap, cancellation, same-provider routing and native policy passed.")
+
+    # A ThinkPixelGear checkout lock skips scoring. OpenCode still owns delivery.
+    eventually(lambda: "Live compatibility confirmed" in doctor())
+    lock_dir = root / "state/thinkgear/privacy"
+    lock_dir.mkdir(mode=0o700)
+    checkout_digest = sha256(os.fsencode(repo.resolve())).hexdigest()
+    (lock_dir / f"{checkout_digest}.lock").touch(mode=0o600)
+    start = len(calls)
+    sid = session()
+    send(sid, LOCKED)
+    assert assistant_models(transcript(sid)) == [selection(PICKER, "max")]
+    assert calls[start:] == [(PICKER, "max", [LOCKED], [])]
+    assert journal.read_text() == history
+    print("OpenCode overlap, cancellation, same-provider routing, native policy and privacy diagnostics passed.")
 
 
 if __name__ == "__main__":

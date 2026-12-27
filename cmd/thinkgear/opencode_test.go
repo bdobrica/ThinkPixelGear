@@ -178,13 +178,33 @@ variants = ["low", "high", "max"]
 func TestOpenCodeDoctorUsesHostReport(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var out, diagnostics bytes.Buffer
+	doctor := func(want string) {
+		t.Helper()
+		out.Reset()
+		if status := run([]string{"doctor", "opencode"}, &out, &diagnostics); status != 0 {
+			t.Fatalf("doctor exited %d: %s", status, &diagnostics)
+		}
+		if !strings.HasPrefix(out.String(), openCodePrivacyNotice+"\n") || !strings.Contains(out.String(), want) {
+			t.Fatalf("doctor omitted the privacy notice or %q: %s", want, &out)
+		}
+	}
+	doctor("Install the plugin")
+	out.Reset()
 	if status := run([]string{"install", "opencode"}, &out, &diagnostics); status != 0 {
 		t.Fatalf("install exited %d: %s", status, &diagnostics)
 	}
+	if !strings.Contains(out.String(), openCodePrivacyNotice) {
+		t.Fatalf("install omitted the privacy notice: %s", &out)
+	}
+	doctor("Open or reload a local OpenCode V2 instance")
 	dir, err := openCodePluginDir()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, openCodeReportName), []byte(`{"schema":2,"privacyAvailable":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doctor("Open or reload a local OpenCode V2 instance")
 	for _, test := range []struct {
 		resolve string
 		live    string
@@ -195,12 +215,9 @@ func TestOpenCodeDoctorUsesHostReport(t *testing.T) {
 	} {
 		t.Run(test.resolve, func(t *testing.T) {
 			writeOpenCodeFixture(t, dir, "observed", test.resolve)
-			out.Reset()
-			if status := run([]string{"doctor", "opencode"}, &out, &diagnostics); status != 0 {
-				t.Fatalf("doctor exited %d: %s", status, &diagnostics)
-			}
+			doctor(test.live)
 			for _, phrase := range []string{
-				test.live, "Shadow compatibility confirmed", "local shadow recommendations", "Go admission bridge: observed",
+				"Shadow compatibility confirmed", "local shadow recommendations", "Go admission bridge: observed",
 				"Catalog default: zai / glm-fixture", "Last primary provider: zai-coding-plan",
 				"zai / glm-fixture (variants: none advertised)",
 				"zai-coding-plan / glm-fixture (variants: low, high, max)",

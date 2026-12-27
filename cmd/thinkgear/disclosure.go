@@ -85,8 +85,10 @@ func (d disclosureCheck) checkPrompt(text string) string {
 		}
 	}
 	for _, tokens := range []*regexp.Regexp{quotedPaths, pathWords} {
-		for _, token := range tokens.FindAllString(text, -1) {
-			if reason := d.checkPath(token); reason != "" {
+		for _, loc := range tokens.FindAllStringIndex(text, -1) {
+			token := text[loc[0]:loc[1]]
+			followedByCall := loc[1] < len(text) && text[loc[1]] == '('
+			if reason := d.checkPath(token, followedByCall); reason != "" {
 				return reason
 			}
 		}
@@ -94,16 +96,37 @@ func (d disclosureCheck) checkPrompt(text string) string {
 	return ""
 }
 
-func (d disclosureCheck) checkPath(token string) string {
+func isAttachmentPath(name string, followedByCall bool) bool {
+	if strings.HasPrefix(name, "./") || strings.HasPrefix(name, "../") ||
+		strings.HasPrefix(name, "/") || strings.HasPrefix(name, "~/") ||
+		strings.ContainsRune(name, '\\') {
+		return true
+	}
+	// Decorators (@app.route(...)) and stack frames (@pkg/file.js:42:10) are not file attachments.
+	if followedByCall || strings.ContainsRune(name, ':') {
+		return false
+	}
+	if strings.ContainsRune(name, '/') {
+		// Scoped packages like @types/node or @opencode/plugin have no file extension.
+		return strings.ContainsRune(name, '.')
+	}
+	// Bare @word decorators (@dataclass, @Override) and dotted chains (@pytest.mark.parametrize)
+	// are not file attachments; keep single-dot file names like @missing.txt fail-closed.
+	return strings.Count(name, ".") == 1
+}
+
+func (d disclosureCheck) checkPath(token string, followedByCall bool) string {
 	const protected = "The prompt names a protected path."
 	const unverified = "A path named in the prompt could not be verified."
 
-	name, attachment := strings.CutPrefix(token, "@")
-	name = strings.Trim(strings.TrimRight(name, ".:!?"), "\"'\x60")
+	raw, hasAt := strings.CutPrefix(token, "@")
+	quoted := len(raw) >= 2 && (raw[0] == '"' || raw[0] == '\'' || raw[0] == '`')
+	name := strings.Trim(strings.TrimRight(raw, ".:!?"), "\"'\x60")
 	if name == "" || name == "." || name == ".." {
 		return ""
 	}
-	pathLike := attachment || strings.ContainsAny(name, "./\\")
+	attachment := hasAt && (quoted || isAttachmentPath(name, followedByCall))
+	pathLike := hasAt || strings.ContainsAny(name, "./\\")
 	if scheme, _, hasScheme := strings.Cut(name, "://"); hasScheme {
 		if !strings.EqualFold(scheme, "file") {
 			return ""
@@ -137,11 +160,29 @@ func (d disclosureCheck) checkPath(token string) string {
 	}
 	resolved, err := filepath.EvalSymlinks(name)
 	if err != nil {
-		if attachment || !errors.Is(err, os.ErrNotExist) {
+		// A dangling symlink on disk cannot be verified.
+		if _, lstatErr := os.Lstat(name); lstatErr == nil {
 			return unverified
 		}
-		// A new file can still be inside a protected directory reached by a link.
+		if attachment {
+			return unverified
+		}
+		// Walk existing ancestors to catch new files under symlinked protected
+		// directories, and ignore non-directory prefixes (such as code/stack symbols).
 		for parent := filepath.Dir(name); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+			info, lstatErr := os.Lstat(parent)
+			if errors.Is(lstatErr, os.ErrNotExist) {
+				continue
+			}
+			if lstatErr != nil {
+				return unverified
+			}
+			if !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+				if d.protects(filepath.Clean(parent)) {
+					return protected
+				}
+				return ""
+			}
 			resolvedParent, err := filepath.EvalSymlinks(parent)
 			if err == nil {
 				remainder, err := filepath.Rel(parent, filepath.Clean(name))
@@ -153,9 +194,10 @@ func (d disclosureCheck) checkPath(token string) string {
 				}
 				return ""
 			}
-			if !errors.Is(err, os.ErrNotExist) {
-				return unverified
-			}
+			return unverified
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return unverified
 		}
 		return ""
 	}

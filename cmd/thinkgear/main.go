@@ -234,8 +234,17 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		return err
 	}
 	locked, lockErr := privateLockPresent(lock)
-	input := bufio.NewScanner(in)
-	input.Buffer(make([]byte, 4096), 64<<10)
+	var input lineScanner
+	var inputReader *bufio.Reader
+	terminal := openPromptTerminal(in, out)
+	if terminal != nil {
+		inputReader = bufio.NewReaderSize(in, 4096)
+		input = newReaderScanner(inputReader, maxPromptBytes)
+	} else {
+		scanner := bufio.NewScanner(in)
+		scanner.Buffer(make([]byte, 4096), maxPromptBytes)
+		input = scanner
+	}
 	session := promptSession{
 		disclosure:       disclosure,
 		checkoutHold:     disclosure.checkCheckout(),
@@ -248,6 +257,8 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		privateLock:      lock,
 		recordHistory:    true,
 		saveSession:      command == "codex --save",
+		terminal:         terminal,
+		inputReader:      inputReader,
 	}
 	defer session.closeOrdinary()
 	defer session.releasePrivacyGuard()

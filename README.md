@@ -40,7 +40,7 @@ These examples assume your project has a documented timeout flag. Substitute a r
 
 Enter `/why` after each turn to see the scores, the requested pair and Codex's settings readback. The served model stays unknown unless Codex reports a reroute. Check `git diff` after the edit, and `/status` to see the active thread. For a fixed-slot session, enter `/model medium` before your first prompt. Use `/auto` to restore automatic selection.
 
-Codex tool approvals appear in the terminal. Use the displayed `/approve` or `/decline` command, Ctrl+C to cancel a turn, and `/help` for the full control list. Strict mode holds the prompt when it cannot verify settings. For a compatible host that supports per-turn selection but lacks settings readback, `thinkgear codex --single-request` explicitly sends the pair and prompt together. [Dispatch and session behavior](docs/adr/003_codex_turns_and_sessions.md)
+Codex tool approvals appear in the terminal. Use the displayed `/approve` or `/decline` command, Ctrl+C to cancel a turn, and `/help` for the full control list. Interactive terminals support bracketed paste and `Shift+Enter` for multiline prompts; in terminals without those modes, use `/multiline` and finish with `/send` or `/end` (or `/cancel` to discard). Strict mode holds the prompt when it cannot verify settings. For a compatible host that supports per-turn selection but lacks settings readback, `thinkgear codex --single-request` explicitly sends the pair and prompt together. [Dispatch and session behavior](docs/adr/003_codex_turns_and_sessions.md)
 
 To resume later, start with `thinkgear codex --save`. Copy the `s-…` ID from `/status` after a finished turn, then run `thinkgear codex --resume "$session_id"` with that ID from the same directory.
 

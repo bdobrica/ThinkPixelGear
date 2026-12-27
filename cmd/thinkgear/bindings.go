@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +15,7 @@ type modelEfforts struct {
 	nativeDefault string
 }
 
-func configureOrdinarySlots(path string, p *policy, models []catalogModel, input *bufio.Scanner, out, prompts io.Writer) (ordinaryBindings, error) {
+func configureOrdinarySlots(path string, p *policy, models []catalogModel, input lineScanner, out, prompts io.Writer) (ordinaryBindings, error) {
 	catalog := make(map[string]modelEfforts)
 	for _, model := range models {
 		var levels []string
@@ -112,7 +111,7 @@ func configureOrdinarySlots(path string, p *policy, models []catalogModel, input
 	return resolved, table.Flush()
 }
 
-func readSetupChoice(in *bufio.Scanner, out io.Writer, label string, allowed []string, multiple bool) ([]string, error) {
+func readSetupChoice(in lineScanner, out io.Writer, label string, allowed []string, multiple bool) ([]string, error) {
 	for {
 		if _, err := fmt.Fprintf(out, "%s (Enter to cancel): ", label); err != nil {
 			return nil, err

@@ -8,7 +8,7 @@ The stock terminal can attach collaboration presets and send auxiliary turns. Te
 
 ## Decision
 
-Run the installed Codex App Server over stdio and verify the configured slots against its catalog. Use the existing Codex provider, approval and sandbox settings. Route once for each admitted prompt and send its original input once. Match acknowledgments, streaming, approvals and completion to the native thread and turn. Tool continuations keep the selection.
+Run the installed Codex App Server over stdio and verify the configured slots against its catalog. Use the existing Codex provider, approval and sandbox settings. Route once for each admitted prompt and send its original input once, preserving multiline prompts composed via bracketed paste, `Shift+Enter` or `/multiline` (`/send` or `/end`). Match acknowledgments, streaming, approvals and completion to the native thread and turn. Tool continuations keep the selection.
 
 Strict mode reads the idle thread's settings, updates the pair if needed, and verifies readback before submitting. Read back once after a lost settings update reply. Hold on a mismatch, unverified settings or a reported collaboration preset. `--single-request` explicitly sends the pair with the input in one request, without separate settings readback. A lost turn acknowledgment ends the session with delivery unknown. A refusal, timeout or disconnect after possible submission never triggers replay.
 

@@ -66,6 +66,8 @@ type promptSession struct {
 	saveSession               bool
 	checkpoint                *sessionCheckpoint
 	resumeBlocked             bool
+	terminal                  *promptTerminal
+	inputReader               *bufio.Reader
 }
 
 func (s *promptSession) holdReason() string {
@@ -84,8 +86,8 @@ func (s *promptSession) holdReason() string {
 	}
 }
 
-func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
-	input := promptInput{scanner: scanner}
+func (s *promptSession) run(scanner lineScanner, out io.Writer) error {
+	input := promptInput{scanner: scanner, reader: s.inputReader, terminal: s.terminal, out: out}
 	if !s.privateRequested {
 		s.ordinarySince = time.Now()
 	}
@@ -102,14 +104,11 @@ func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
 		}
 	}
 	for {
-		if _, err := fmt.Fprint(out, "thinkgear> "); err != nil {
+		read, err := input.readPrompt("thinkgear> ", out)
+		if err != nil {
 			return err
 		}
-		read := input.read()
 		if !read.ok {
-			if scanner.Err() != nil {
-				return errors.New("could not read prompt input")
-			}
 			return nil
 		}
 		prompt := read.text
@@ -117,33 +116,35 @@ func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
 		if line == "" {
 			continue
 		}
-		if slices.Equal(strings.Fields(strings.ToLower(line)), []string{"/privacy", "off", "--summary"}) {
-			if err := s.draftPrivateSummary(&input, out); err != nil {
-				return err
-			}
-			continue
-		}
-		message, exit := s.handleControl(line)
-		if exit {
-			if s.privateConversation != nil {
-				archive, err := s.closePrivate()
-				if err != nil {
-					return errors.New("private workspace shutdown was interrupted; the checkout stays locked")
+		if !read.multiline && !strings.Contains(prompt, "\n") {
+			if slices.Equal(strings.Fields(strings.ToLower(line)), []string{"/privacy", "off", "--summary"}) {
+				if err := s.draftPrivateSummary(&input, out); err != nil {
+					return err
 				}
-				if archive != "" {
-					_, err = fmt.Fprintln(out, "Encrypted private workspace saved at "+terminalText(archive)+".")
+				continue
+			}
+			message, exit := s.handleControl(line)
+			if exit {
+				if s.privateConversation != nil {
+					archive, err := s.closePrivate()
+					if err != nil {
+						return errors.New("private workspace shutdown was interrupted; the checkout stays locked")
+					}
+					if archive != "" {
+						_, err = fmt.Fprintln(out, "Encrypted private workspace saved at "+terminalText(archive)+".")
+					}
+					return err
 				}
-				return err
+				return nil
 			}
-			return nil
-		}
-		if message == "" {
-			if err := s.submitPrompt(prompt, &input, out); err != nil {
-				return err
+			if message != "" {
+				if _, err := fmt.Fprintln(out, message); err != nil {
+					return err
+				}
+				continue
 			}
-			continue
 		}
-		if _, err := fmt.Fprintln(out, message); err != nil {
+		if err := s.submitPrompt(prompt, &input, out); err != nil {
 			return err
 		}
 	}
@@ -158,7 +159,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/resume <saved-session-id>, /task reset, /ok, /stuck, /corrected, /abandon\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
+		return "/status, /why, /help, /exit, /multiline (/send or /end to submit, /cancel to discard)\n/resume <saved-session-id>, /task reset, /ok, /stuck, /corrected, /abandon\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":

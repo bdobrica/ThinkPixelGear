@@ -275,6 +275,8 @@ func recordedSensitiveFallback(reason string) string {
 
 func savedDispatchText(status, settings string) string {
 	switch status {
+	case shadowDispatch:
+		return "Stock Codex hook · local recommendation only. Codex controls delivery and model settings."
 	case "finished":
 		if settings != "" {
 			return "Codex settings " + settings + "."

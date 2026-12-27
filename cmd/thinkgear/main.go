@@ -15,6 +15,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == codexShadowCommand {
+		recordCodexShadow(os.Stdin)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "__private-runtime" {
 		os.Exit(privateRuntimeMain(os.Args[2:]))
 	}
@@ -26,7 +30,9 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear codex --catalog
        thinkgear [--config FILE] tree
        thinkgear [--config FILE] explain --last|DECISION_ID
+       thinkgear watch
        thinkgear history clear
+       thinkgear install codex | uninstall codex
        thinkgear [--config FILE] doctor
        thinkgear [--config FILE] config init|path|validate
 
@@ -38,7 +44,10 @@ codex --resume  Reopen a saved ordinary session for this checkout.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
 explain         Show a saved decision for the current checkout.
+watch           Follow newly saved decisions for the current checkout.
 history clear   Delete saved decisions for the current checkout.
+install codex   Register the recommendation-only Codex hook for review.
+uninstall codex Remove ThinkPixelGear's Codex hook registration.
 doctor          Verify the offline private profile without opening a session.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
@@ -73,6 +82,12 @@ config validate Check the user policy offline.
 		command = "explain " + args[1]
 	case slices.Equal(args, []string{"history", "clear"}):
 		command = "history clear"
+	case explicitPath == "" && slices.Equal(args, []string{"watch"}):
+		command = "watch"
+	case explicitPath == "" && slices.Equal(args, []string{"install", "codex"}):
+		command = "install codex"
+	case explicitPath == "" && slices.Equal(args, []string{"uninstall", "codex"}):
+		command = "uninstall codex"
 	case slices.Equal(args, []string{"doctor"}):
 		command = "doctor"
 	case slices.Equal(args, []string{"codex"}):
@@ -108,6 +123,14 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	}
 	if command == "history clear" {
 		return clearDecisionHistory(out)
+	}
+	if command == "watch" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return watchDecisionHistory(ctx, out)
+	}
+	if command == "install codex" || command == "uninstall codex" {
+		return configureCodexHook(out, command == "install codex")
 	}
 	if command == "codex --catalog" {
 		models, err := loadCodexCatalog()

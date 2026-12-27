@@ -20,8 +20,7 @@ func (s *promptSession) selectRoute(d *routeDecision, sensitive modelBinding, pi
 
 	automatic := pin.slot == ""
 	if automatic {
-		score := d.topicResult.sensitivity
-		if score == nil || *score < *d.topicThreshold {
+		if !d.prefersSensitive() {
 			return ""
 		}
 		source = "topic"
@@ -48,6 +47,10 @@ func (s *promptSession) selectRoute(d *routeDecision, sensitive modelBinding, pi
 	}
 	d.bind("sensitive", binding, pin.effort)
 	return ""
+}
+
+func (d routeDecision) prefersSensitive() bool {
+	return d.topicResult.sensitivity != nil && d.topicThreshold != nil && *d.topicResult.sensitivity >= *d.topicThreshold
 }
 
 func (s *promptSession) resolveSensitive(binding modelBinding, explicitEffort string) (modelBinding, string) {

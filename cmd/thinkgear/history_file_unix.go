@@ -15,11 +15,16 @@ func checkHistoryDirectory(path string, create bool) error {
 			return errHistoryStorage
 		}
 	}
+	return checkOwnedDirectory(path, true)
+}
+
+func checkOwnedDirectory(path string, ownerOnly bool) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return os.ErrNotExist
 	}
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 ||
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 ||
+		ownerOnly && info.Mode().Perm() != 0700 ||
 		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 		return errHistoryStorage
 	}
@@ -27,6 +32,10 @@ func checkHistoryDirectory(path string, create bool) error {
 }
 
 func openHistoryFile(path string, flags int) (*os.File, error) {
+	return openOwnedFile(path, flags, true)
+}
+
+func openOwnedFile(path string, flags int, ownerOnly bool) (*os.File, error) {
 	fd, err := syscall.Open(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0600)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, os.ErrNotExist
@@ -36,7 +45,8 @@ func openHistoryFile(path string, flags int) (*os.File, error) {
 	}
 	f := os.NewFile(uintptr(fd), path)
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 ||
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 ||
+		ownerOnly && info.Mode().Perm() != 0600 ||
 		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 		f.Close()
 		return nil, errHistoryStorage

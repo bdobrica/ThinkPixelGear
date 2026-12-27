@@ -43,11 +43,12 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
 		name = strings.ToUpper(name)
-		if slices.Contains(decisionCredentialNames, name) || name == jevBaseURLEnv {
+		if slices.Contains(decisionCredentialNames, name) || name == jevBaseURLEnv || name == codexLauncherEnv {
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)
 	}
+	cmd.Env = append(cmd.Env, codexLauncherEnv+"=1")
 	return launchAppServer(ctx, cancel, cmd, experimental, 2*time.Second)
 }
 

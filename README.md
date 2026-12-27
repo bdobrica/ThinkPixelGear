@@ -104,6 +104,14 @@ With the bundled policy, two `/stuck` results on the same task raise the complex
 
 On a same-task follow-up near a slot boundary, ThinkPixelGear can keep the previous model and choose a fresh effort from its ladder. By default this requires at least 16,000 cached input tokens reported by Codex less than five minutes ago. `/why` and `thinkgear explain` show the score-based slot and why the cache rule kept or skipped the previous model. Set `downgrade_margin = 0` under `[switching]` to disable retention.
 
+## Observe stock Codex
+
+From a stable installation of the ThinkPixelGear binary, run `thinkgear install codex`. In Codex, open `/hooks` and review and trust the ThinkPixelGear command. The registration is in `$CODEX_HOME/hooks.json` or `~/.codex/hooks.json`. [Codex hook review](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
+
+Run `thinkgear watch` in a second terminal in the same checkout, then submit a small edit in stock Codex. The watcher follows new journal entries. Use `thinkgear explain --last` to see the last recommendation and its scored rules. Both views label it **Shadow recommendation**. Codex keeps control of the prompt and its model and effort. The hook evaluates the current prompt locally with the default user policy and skips recording for protected paths, credential-shaped prompts, active private checkout locks and disabled history.
+
+Run `thinkgear uninstall codex` to remove the registration. Use `thinkgear codex` when you want active model selection or the offline privacy controls.
+
 ## Add Jev
 
 Jev can score eligible rules with complexity and reasoning alone. For direct TypeSafe access, obtain a key from the [TypeSafe console](https://console.typesafe.ai) and provide `TYPESAFE_API_KEY` in the launcher's environment.
@@ -180,7 +188,7 @@ To share history, set `cross_provider_history = "fork"` before starting the sess
 
 ## Choose how much to automate
 
-- **Codex launcher** controls new turns through Codex App Server. The ordinary Codex hook can record recommendations in shadow mode. Its documented output cannot switch the pending prompt’s model.
+- **Codex launcher** controls new turns through Codex App Server. The [stock Codex hook](#observe-stock-codex) records local recommendations.
 - **OpenCode with Z.ai** uses a planned plugin for compatible V2 installations. The experimental resolver can select GLM-5.4 when the active provider offers it. Effort control depends on the selected model’s variants.
 - **Local rules** work without a classifier account. Opting into Jev or OpenAI Decisions sends only the fields you enable to a separate service. Codex or OpenCode still sends the coding request through its configured provider.
 

@@ -107,10 +107,6 @@ func readDecisionHistory(path string) ([][]byte, error) {
 }
 
 func saveDecisionHistory(path string, record decisionRecord, limit int) error {
-	line, err := encodeDecisionRecord(record)
-	if err != nil {
-		return err
-	}
 	if err := checkHistoryDirectory(filepath.Dir(path), true); err != nil {
 		return err
 	}
@@ -120,6 +116,14 @@ func saveDecisionHistory(path string, record decisionRecord, limit int) error {
 	}
 	defer lock.Close()
 	lines, err := readDecisionHistory(path)
+	if err != nil {
+		return err
+	}
+	return appendDecisionHistory(path, lines, record, limit)
+}
+
+func appendDecisionHistory(path string, lines [][]byte, record decisionRecord, limit int) error {
+	line, err := encodeDecisionRecord(record)
 	if err != nil {
 		return err
 	}
@@ -292,12 +296,16 @@ func printRecordedDecision(out io.Writer, explicitPath, lookup string) error {
 		}
 	}
 	var result strings.Builder
-	fmt.Fprintf(&result, "Recorded decision · %s · session %s\nPolicy %s · %s\n",
-		record.id(), record.Session, record.Policy.Hash, policyStatus)
-	fmt.Fprintf(&result, "Requested provider · %s\n", valueOrUnknown(record.Requested.Provider))
+	label, provider, timing := "Recorded decision", "Requested provider", "Decision and dispatch elapsed time"
+	if record.Dispatch == shadowDispatch {
+		label, provider, timing = "Shadow recommendation", "Recommended provider", "Recommendation elapsed time"
+	}
+	fmt.Fprintf(&result, "%s · %s · session %s\nPolicy %s · %s\n",
+		label, record.id(), record.Session, record.Policy.Hash, policyStatus)
+	fmt.Fprintf(&result, "%s · %s\n", provider, valueOrUnknown(record.Requested.Provider))
 	fmt.Fprintln(&result, record.decision().explain())
 	fmt.Fprintln(&result, "Original rule weights · "+record.Policy.weights())
-	fmt.Fprintf(&result, "Decision and dispatch elapsed time · %s\n", record.Elapsed)
+	fmt.Fprintf(&result, "%s · %s\n", timing, record.Elapsed)
 	_, err = io.WriteString(out, terminalText(result.String()))
 	return err
 }

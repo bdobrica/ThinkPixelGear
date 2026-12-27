@@ -35,6 +35,7 @@ func printTree(out io.Writer, explicitPath string) error {
 			fields = "none"
 		}
 		fmt.Fprintf(table, "Jev allowed fields · %s\n", fields)
+		fmt.Fprintf(table, "Jev deadline · %d ms per decision · minimum confidence %g\n", p.Router.DecisionTimeoutMS, jevMinConfidence)
 	} else {
 		fmt.Fprintln(table, "Configured routing tree (local)")
 	}
@@ -100,6 +101,21 @@ func ruleCondition(when string) string {
 
 func cutSummary(cuts [2]float64) string {
 	return fmt.Sprintf("Complexity cuts · low < %g · medium [%g, %g) · high >= %g", cuts[0], cuts[0], cuts[1], cuts[1])
+}
+
+func (d routeDecision) printClassifierFallbacks(out io.Writer) error {
+	seen := make(map[string]bool)
+	for _, step := range d.path {
+		reason := step.classifierFallback
+		if reason == "" || seen[reason] {
+			continue
+		}
+		if _, err := fmt.Fprintf(out, "Classifier fallback · %s. Using local scoring for affected rules.\n", reason); err != nil {
+			return err
+		}
+		seen[reason] = true
+	}
+	return nil
 }
 
 func (d routeDecision) explain() string {

@@ -248,6 +248,9 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	s.nextDecisionID++
 	decision := &s.lastDecision
 	decision.id = s.nextDecisionID
+	if err := decision.printClassifierFallbacks(out); err != nil {
+		return err
+	}
 	if reason != "" {
 		decision.dispatch = "Held locally. " + reason
 		_, err := fmt.Fprintln(out, decision.dispatch)

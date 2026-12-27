@@ -21,6 +21,7 @@ const (
 	jevEndpoint      = "https://api.typesafe.ai/v1/systemone"
 	jevCredential    = "TYPESAFE_API_KEY"
 	jevResponseLimit = 64 << 10
+	jevMinConfidence = 0.5
 )
 
 var jevHTTPClient = &http.Client{
@@ -146,10 +147,8 @@ func (jev *jevEvaluation) evaluateWave(rules []localRule, wave []int, path []rul
 			}
 			if jev.blocked != "" {
 				step.classifierFallback = jev.blocked
-			} else if answer, ok := readJevChoice(answers[step.id], step.id); ok {
-				step.judgment = &answer
 			} else {
-				step.classifierFallback = "Jev judgment missing or invalid"
+				step.judgment, step.classifierFallback = readJevChoice(answers[step.id], step.id)
 			}
 		}
 	}
@@ -269,6 +268,9 @@ func (jev *jevEvaluation) ask(request jevRequest) (map[string]json.RawMessage, s
 	req.GetBody = nil
 	req.Header.Set("Authorization", "Bearer "+jev.key)
 	req.Header.Set("Content-Type", "application/json")
+	if jev.ctx.Err() != nil {
+		return nil, jevContextReason(jev.ctx)
+	}
 	start := time.Now()
 	jev.calls++
 	defer func() { jev.elapsed += time.Since(start) }()
@@ -307,33 +309,46 @@ func jevContextReason(ctx context.Context) string {
 	return "Jev request canceled"
 }
 
-func readJevChoice(data json.RawMessage, ruleID string) (choiceJudgment, bool) {
+func readJevChoice(data json.RawMessage, ruleID string) (*choiceJudgment, string) {
+	const invalid = "invalid Jev judgment"
+	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
+		return nil, "Jev judgment missing"
+	}
 	var answer jevAnswer
+	if json.Unmarshal(data, &answer) != nil {
+		return nil, invalid
+	}
+	if answer.Type == "refusal" {
+		return nil, "Jev declined the judgment"
+	}
 	labels := localRuleSpecs[ruleID].choices
-	if json.Unmarshal(data, &answer) != nil || answer.Type != "choice" ||
+	if answer.Type != "choice" ||
 		len(answer.Probabilities) != len(labels) || !slices.Contains(labels, answer.Choice) ||
 		answer.Confidence == nil || !validScore(*answer.Confidence) {
-		return choiceJudgment{}, false
+		return nil, invalid
 	}
 	winner := answer.Probabilities[answer.Choice]
 	if winner == nil {
-		return choiceJudgment{}, false
+		return nil, invalid
 	}
 	var mass float64
 	for _, label := range labels {
 		p := answer.Probabilities[label]
 		if p == nil || !validScore(*p) || *p > *winner {
-			return choiceJudgment{}, false
+			return nil, invalid
 		}
 		mass += *p
 	}
 	// Permit rounding noise and normalize once before applying the vectors.
 	if math.Abs(mass-1) > 1e-6 {
-		return choiceJudgment{}, false
+		return nil, invalid
+	}
+	if *answer.Confidence < jevMinConfidence {
+		return nil, fmt.Sprintf("Jev confidence %g below %g", *answer.Confidence, jevMinConfidence)
 	}
 	probabilities := make(map[string]float64, len(labels))
 	for _, label := range labels {
 		probabilities[label] = *answer.Probabilities[label] / mass
 	}
-	return choiceJudgment{answer.Choice, probabilities, *answer.Confidence}, true
+	return &choiceJudgment{answer.Choice, probabilities, *answer.Confidence}, ""
 }

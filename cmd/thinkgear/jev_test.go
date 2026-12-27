@@ -243,13 +243,180 @@ func TestJevDistributionValidation(t *testing.T) {
 		strings.Replace(jevScopeAnswer, `"confidence":0.75`, `"confidence":9`, 1),
 		`{"type":"refusal","reason":"synthetic-private-marker"}`,
 	} {
-		if _, ok := readJevChoice(json.RawMessage(invalid), "scope"); ok {
+		if got, reason := readJevChoice(json.RawMessage(invalid), "scope"); got != nil || reason == "" {
 			t.Fatal("accepted invalid Jev distribution")
 		}
 	}
 	valid := strings.Replace(jevScopeAnswer, "0.75", "0.7499999", 1)
-	got, ok := readJevChoice(json.RawMessage(valid), "scope")
-	if !ok || math.Abs(got.probabilities["one_known_edit"]+got.probabilities["specified_implementation"]-1) > 1e-14 {
+	got, reason := readJevChoice(json.RawMessage(valid), "scope")
+	if reason != "" || got == nil || math.Abs(got.probabilities["one_known_edit"]+got.probabilities["specified_implementation"]-1) > 1e-14 {
 		t.Fatal("Jev probabilities were not normalized")
+	}
+	boundary := strings.Replace(jevScopeAnswer, `"confidence":0.75`, `"confidence":0.5`, 1)
+	if got, reason := readJevChoice(json.RawMessage(boundary), "scope"); got == nil || reason != "" {
+		t.Fatal("rejected confidence at the cutoff")
+	}
+}
+
+func TestJevFallbackSession(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "cli.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "thinkgear.toml")
+	config := strings.Replace(string(defaultPolicy), `decision_provider = "local"`, `decision_provider = "jev"`, 1)
+	config = strings.Replace(config, "decision_timeout_ms = 1000", "decision_timeout_ms = 250", 1)
+	config += "\n[sharing.jev]\nremote_fields = [\"prompt_summary\", \"repo_profile\", \"task_state\"]\n"
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, trial := range []struct {
+		name, reason, scopeAnswer string
+		status                    int
+		timeout, partial          bool
+	}{
+		{name: "missing key", reason: "Jev credential unavailable"},
+		{name: "authentication error", reason: "Jev rejected the credential", status: http.StatusUnauthorized},
+		{name: "timeout", reason: "Jev deadline exceeded", timeout: true},
+		{name: "request declined", reason: "Jev declined the request", status: http.StatusUnprocessableEntity},
+		{name: "malformed response", reason: "invalid Jev response", status: http.StatusOK},
+		{name: "missing judgment", reason: "Jev judgment missing", partial: true},
+		{name: "invalid judgment", reason: "invalid Jev judgment", partial: true, scopeAnswer: `{"type":"choice"}`},
+		{name: "refused judgment", reason: "Jev declined the judgment", partial: true, scopeAnswer: `{"type":"refusal","reason":"synthetic-private-marker"}`},
+		{name: "low confidence", reason: "Jev confidence 0.1 below 0.5", partial: true,
+			scopeAnswer: strings.Replace(jevScopeAnswer, `"confidence":0.75`, `"confidence":0.1`, 1)},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			key, wantCalls := "synthetic-jev-key", 1
+			if trial.name == "missing key" {
+				key, wantCalls = "", 0
+			}
+			t.Setenv(jevCredential, key)
+			calls := 0
+			client := &http.Client{Transport: jevTransportFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				switch {
+				case trial.timeout:
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				case trial.partial:
+					answers := `"followup":` + jevFollowupAnswer
+					if trial.scopeAnswer != "" {
+						answers += `,"scope":` + trial.scopeAnswer
+					}
+					return jevFixtureResponse(`{"answers":{` + answers + `}}`), nil
+				default:
+					response := jevFixtureResponse("synthetic-private-marker")
+					response.StatusCode = trial.status
+					return response, nil
+				}
+			})}
+			// A terminal failure from the coding provider must not be replayed,
+			// even when the scoring service also failed on this attempt.
+			replies := fixtureThread(1, "gpt-6-luna", "low", "idle") +
+				"{\"id\":2,\"result\":{\"turn\":{\"id\":\"turn-2\",\"status\":\"inProgress\"}}}\n" +
+				"{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"fixture-thread\",\"turn\":{\"id\":\"turn-2\",\"status\":\"failed\",\"error\":{\"message\":\"synthetic-coding-rejection\"}}}}\n"
+			var out, sent bytes.Buffer
+			server := newAppServer(strings.NewReader(replies), &sent)
+			defer func() {
+				if server.stopReading != nil {
+					close(server.stopReading)
+				}
+			}()
+			session := promptSession{
+				cwd: repo, policyPath: path, currentPolicy: p, bindings: p.Models.ordinaryBindings,
+				singleRequest: true, server: server, jevClient: client,
+				setupOrdinary: func(policy) error { return nil },
+				task:          taskState{hasPriorTurn: true, resolution: knownFix},
+			}
+			const prompt = "  Fix a typo in cli.go for that issue. synthetic-prompt-marker  "
+			if err := session.run(bufio.NewScanner(strings.NewReader(prompt+"\n/why\n/exit\n")), &out); err != nil {
+				t.Fatal(err)
+			}
+			result := out.String()
+			wantModel, effort, explainCount := "gpt-6-luna", "low", 2
+			if trial.partial {
+				wantModel, effort, explainCount = "gpt-6.2-astra", "high", 1
+				if session.lastDecision.path[1].judgment == nil ||
+					!strings.Contains(result, "followup · investigation · weight 2 · C=0.95 R=0.9") {
+					t.Fatal("valid sibling judgment was lost", result)
+				}
+			}
+			if calls != wantCalls || strings.Count(result, "Classifier fallback · "+trial.reason) != 1 ||
+				strings.Count(result, "evaluator local ("+trial.reason+")") != explainCount ||
+				!strings.Contains(result, "scope · one_known_edit · weight 1 · C=0.1 R=0.2 · evaluator local") ||
+				!strings.Contains(result, "Codex turn turn-2 · failed.") || strings.Contains(result, "synthetic-") {
+				t.Fatalf("unexpected fallback or failure report with %d Jev calls:\n%s", calls, result)
+			}
+			decoder := json.NewDecoder(&sent)
+			var methods []string
+			for {
+				var request struct {
+					Method string
+					Params turnStartParams
+				}
+				if err := decoder.Decode(&request); err == io.EOF {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				methods = append(methods, request.Method)
+				if request.Method == "turn/start" {
+					got := request.Params
+					if got.ThreadID != "fixture-thread" || got.Model != wantModel || got.Effort != effort ||
+						len(got.Input) != 1 || got.Input[0].Text != prompt {
+						t.Fatalf("unexpected coding input or route: %+v", got)
+					}
+				}
+			}
+			if !slices.Equal(methods, []string{"thread/start", "turn/start"}) {
+				t.Fatalf("unexpected Codex requests: %v", methods)
+			}
+		})
+	}
+}
+
+func TestJevBatchesShareDeadline(t *testing.T) {
+	p, err := decodePolicy(defaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	calls := 0
+	jev := &jevEvaluation{
+		ctx: ctx, preview: io.Discard,
+		fields: []string{"prompt_summary", "repo_profile", "task_state", "specification_summary"},
+		client: &http.Client{Transport: jevTransportFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if got, ok := req.Context().Deadline(); !ok || !got.Equal(deadline) {
+				t.Fatal("batch did not inherit the decision deadline")
+			}
+			if calls == 1 {
+				scope := `{"type":"choice","choice":"specified_implementation","probabilities":{"one_known_edit":0,"specified_implementation":1,"open_investigation":0,"unclear":0},"confidence":1}`
+				return jevFixtureResponse(`{"answers":{"scope":` + scope + `}}`), nil
+			}
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		})},
+	}
+	repo := repoFacts{isNew: true, specification: func() specificationEvidence {
+		return specificationEvidence{readable: true, design: true, test: true}
+	}}
+	d, _ := p.rubrics.evaluateWithJev("Build a CSV importer.", repo, taskState{}, p.Models.ordinaryBindings, jev)
+	if calls != 2 || d.classifierCalls != 2 || d.path[0].judgment == nil ||
+		d.path[2].judgment != nil || d.path[2].classifierFallback != "Jev deadline exceeded" ||
+		d.path[2].choice != "actionable" || d.slot != "medium" {
+		t.Fatal(d.explain())
 	}
 }

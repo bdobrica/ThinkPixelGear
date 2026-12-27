@@ -101,7 +101,9 @@ decision_provider = "jev"
 remote_fields = ["prompt_summary", "repo_profile", "task_state"]
 ```
 
-Run `thinkgear config validate`, then open `thinkgear codex` and ask an ordinary coding question and a same-task follow-up. Before each Jev request, the launcher shows the destination, rule IDs and outgoing state. The state contains coarse local facts about the request, checkout and task. `/why` reports each distribution, its weighted contribution and the time spent waiting for Jev. Set `decision_provider = "local"` to stop classifier calls on the next prompt. An unavailable key or field leaves local scoring available.
+Run `thinkgear config validate`, then open `thinkgear codex` and ask an ordinary coding question and a same-task follow-up. Before each Jev request, the launcher shows the destination, rule IDs and outgoing state. The state contains coarse local facts about the request, checkout and task. `/why` reports each accepted distribution, its weighted contribution and the time spent waiting for Jev. Set `decision_provider = "local"` to stop classifier calls on the next prompt.
+
+All Jev batches for a turn share `router.decision_timeout_ms` (1000 ms by default). If a key or field is unavailable, the request fails, or an answer is missing, invalid or below 0.5 confidence, the affected rules score locally. The launcher prints each fallback reason once before submission and shows it on the affected rules in `/why`. A coding provider rejection ends the attempt without resubmitting the prompt.
 
 Keep credentials out of TOML and command arguments. The [Jev checklist](TODO.md#connect-jev) tracks the planned credential-store and activation commands. [OpenAI Decisions](PLAN.md#decision-services) is a planned alternative.
 

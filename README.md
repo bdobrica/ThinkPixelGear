@@ -128,7 +128,31 @@ Run `thinkgear install opencode` from a stable installation of the ThinkPixelGea
 
 Run `thinkgear doctor opencode` to read the most recent report from that OpenCode profile. It shows the default and last observed primary provider, the separate Z.AI and Z.AI Coding Plan catalogs, and each model's advertised variants. It distinguishes hook registration from actual invocation. Run it again after your next normal OpenCode turn to check which hooks fired. [OpenCode variants](https://opencode.ai/docs/models/#variants)
 
-Submit a short prompt or a custom command that submits a prompt. In the same checkout, `thinkgear explain --last` shows the local **Shadow recommendation** and its scored rules. `thinkgear watch` follows new recommendations. Local controls such as changing the selected model create no recommendation. The bridge scores text up to 64 KiB, respects the history setting and skips protected paths, credential-shaped prompts and active private checkout locks. It saves scores and a deduplication digest in the local journal. OpenCode controls input, tools, delivery and model settings. Live routing and OpenCode privacy are unavailable in this build. [OpenCode prompt hooks](https://opencode.ai/docs/build/plugins/server/#prompt-admission)
+Submit a short prompt or a custom command that submits a prompt. In the same checkout, `thinkgear explain --last` shows the local **Shadow recommendation** and its scored rules. `thinkgear watch` follows new recommendations. Local controls such as changing the selected model create no recommendation. The bridge scores text up to 64 KiB, respects the history setting and skips protected paths, credential-shaped prompts and active private checkout locks. It saves scores and a deduplication digest in the local journal. [OpenCode prompt hooks](https://opencode.ai/docs/build/plugins/server/#prompt-admission)
+
+### Route within one Z.ai provider
+
+The adapter starts in recommendation mode. To opt in for a checkout, edit the user policy shown by `thinkgear config path`. Use the absolute checkout root and catalog IDs reported by `thinkgear doctor opencode`. Select a model from the same provider in OpenCode. Use `zai` for standard API access or `zai-coding-plan` for Coding Plan access, with credentials managed in OpenCode. [Z.ai OpenCode setup](https://docs.z.ai/devpack/tool/opencode)
+
+```toml
+[opencode]
+checkout = "/absolute/path/to/checkout"
+provider = "zai-coding-plan"
+
+[opencode.low]
+id = "glm-5.3-flash"
+variants = ["low", "high", "max"]
+
+[opencode.sensitive]
+id = "glm-5.4"
+variants = ["low", "high", "max"]
+```
+
+Set `opencode.medium` and `opencode.high` the same way for those slots. List variants in increasing effort order or omit the list for native variant selection. The sensitive binding uses the [topic metric and matching rule variants](PLAN.md#sensitive-work). Unbound slots, unsupported choices and ambiguous turns keep the host selection. Run `thinkgear config validate` after editing.
+
+Use live routing only when OpenCode enforces the checkout's data and tool permissions, including for auxiliary requests. The adapter only changes a matched primary turn and its tool continuations. OpenCode manages prompt and tool delivery, and OpenCode privacy is unavailable. Enabling the `privacy` metric keeps this adapter in recommendation mode. [OpenCode policies](https://opencode.ai/docs/policies/)
+
+`thinkgear doctor opencode` shows the last resolver override. Check the assistant message for the served model and variant, since OpenCode's session picker can retain the original selection. `thinkgear explain --last` shows the saved recommendation. Remove the `[opencode]` settings and their slot tables to return to recommendation mode on the next prompt. [OpenCode model resolver](https://opencode.ai/docs/build/plugins/server/#model-resolve)
 
 Run `thinkgear uninstall opencode` and reload OpenCode to remove the plugin. Your OpenCode configuration and other plugins stay intact. [OpenCode plugin discovery and reload](https://opencode.ai/docs/plugins/)
 
@@ -213,7 +237,7 @@ To share history, set `cross_provider_history = "fork"` before starting the sess
 ## Choose how much to automate
 
 - **Codex launcher** controls new turns through Codex App Server. The [stock Codex hook](#observe-stock-codex) records local recommendations.
-- **OpenCode with Z.ai** can check the V2 hooks and catalog with the bundled plugin. A future adapter step will use the experimental resolver to select models and advertised variants within the active provider.
+- **OpenCode with Z.ai** can route matched primary turns and tool continuations within a configured Z.ai provider. [OpenCode setup](#route-within-one-zai-provider)
 - **Local rules** work without a classifier account. Opting into Jev or OpenAI Decisions sends only the fields you enable to a separate service. Codex or OpenCode still sends the coding request through its configured provider.
 
 **Data-sharing rules apply even with both optional metrics off.** A credential or private path can restrict disclosure. It never selects GLM-5.4 on its own. Shadow mode only observes the host. Use the launcher for privacy controls.

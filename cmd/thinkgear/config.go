@@ -82,9 +82,10 @@ type policy struct {
 		DecisionProvider  string    `toml:"decision_provider"`
 		DecisionTimeoutMS int       `toml:"decision_timeout_ms"`
 	} `toml:"router"`
-	Models     modelPolicy   `toml:"models"`
-	Sharing    sharingPolicy `toml:"sharing"`
-	Rules      []rulePolicy  `toml:"rules"`
+	Models     modelPolicy           `toml:"models"`
+	OpenCode   openCodeRoutingPolicy `toml:"opencode"`
+	Sharing    sharingPolicy         `toml:"sharing"`
+	Rules      []rulePolicy          `toml:"rules"`
 	Inspection struct {
 		HistoryTurns int `toml:"history_turns"`
 	} `toml:"inspection"`
@@ -247,6 +248,9 @@ func decodePolicy(data []byte) (policy, error) {
 		if err := validateBinding(*binding); err != nil {
 			return p, fmt.Errorf("models.%s.%w", ordinarySlots[i], err)
 		}
+	}
+	if err := p.OpenCode.validate(); err != nil {
+		return p, err
 	}
 	cuts := p.Router.ComplexityCuts
 	if len(cuts) != 2 || !(0 < cuts[0] && cuts[0] < cuts[1] && cuts[1] < 1) {

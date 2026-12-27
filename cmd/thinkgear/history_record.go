@@ -297,7 +297,7 @@ func savedDispatchText(status, settings string) string {
 	case shadowDispatch:
 		return "Stock Codex hook · local recommendation only. Codex controls delivery and model settings."
 	case openCodeShadowDispatch:
-		return "OpenCode prompt hook · local slot recommendation. OpenCode controls delivery and model settings."
+		return "OpenCode prompt hook · local recommendation. Check the assistant message for the served model and variant."
 	case "finished":
 		if settings != "" {
 			return "Codex settings " + settings + "."

@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +78,99 @@ func TestOpenCodeInstallAndRemovePreserveConfig(t *testing.T) {
 	for path, content := range files {
 		if data, err := os.ReadFile(path); err != nil || string(data) != content {
 			t.Errorf("%s changed: %v", path, err)
+		}
+	}
+}
+
+func TestOpenCodeRoutingBindings(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
+	config, err := configPath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := topicTestPolicy() + fmt.Sprintf(`
+[opencode]
+checkout = %q
+provider = "zai-coding-plan"
+
+[opencode.low]
+id = "glm-5.3-flash"
+
+[opencode.sensitive]
+id = "glm-5.4"
+variants = ["low", "high", "max"]
+`, repo)
+	if err := writeNewPolicy(config, []byte(policy)); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(policy, `provider = "zai-coding-plan"`, `provider = "openai"`, 1),
+		strings.Replace(policy, fmt.Sprintf("checkout = %q", repo), `checkout = "relative"`, 1),
+		strings.Replace(policy, `variants = ["low", "high", "max"]`, `variants = ["low", "low"]`, 1),
+	} {
+		if _, err := decodePolicy([]byte(invalid)); err == nil {
+			t.Error("accepted invalid OpenCode bindings")
+		}
+	}
+	const marker = "synthetic quotation"
+	submit := func(messageID, prompt string) (string, *openCodeSelection) {
+		t.Helper()
+		event := openCodeAdmission{1, "prompt", "ses_binding_fixture", messageID, repo, prompt}
+		data, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply bytes.Buffer
+		runOpenCodeAdmission(bytes.NewReader(data), &reply)
+		var result struct {
+			Status    string
+			Selection *openCodeSelection
+		}
+		if err := json.Unmarshal(reply.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Status, result.Selection
+	}
+	topic := "Fix a typo in README.md in the " + marker + "."
+	if status, choice := submit("msg_topic", topic); status != "recorded" || choice == nil ||
+		*choice != (openCodeSelection{"zai-coding-plan", "glm-5.4", "low"}) {
+		t.Fatalf("topic returned %s and %+v", status, choice)
+	}
+	var why bytes.Buffer
+	if err := printRecordedDecision(&why, "", "--last"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Shadow recommendation", "quoted_fixture_edit", "glm-5.4", "Configured · unknown", "Observed · unknown"} {
+		if !strings.Contains(why.String(), want) {
+			t.Errorf("missing %q in %s", want, &why)
+		}
+	}
+	if strings.Contains(why.String(), marker) {
+		t.Error("explanation contains topic text")
+	}
+	if status, choice := submit("msg_topic", topic); status != "duplicate" || choice != nil {
+		t.Fatalf("duplicate returned %s and %+v", status, choice)
+	}
+	if status, choice := submit("msg_ordinary", "Fix a typo in README.md."); status != "recorded" || choice == nil ||
+		*choice != (openCodeSelection{"zai-coding-plan", "glm-5.3-flash", ""}) {
+		t.Fatalf("ordinary prompt returned %s and %+v", status, choice)
+	}
+	for i, altered := range []string{
+		strings.Replace(policy, fmt.Sprintf("checkout = %q", repo), fmt.Sprintf("checkout = %q", root), 1),
+		strings.Replace(policy, `"sensitive"]`, `"sensitive", "privacy"]`, 1),
+	} {
+		if err := os.WriteFile(config, []byte(altered), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if status, choice := submit(fmt.Sprintf("msg_shadow_%d", i), topic); status != "recorded" || choice != nil {
+			t.Fatalf("shadow prompt returned %s and %+v", status, choice)
 		}
 	}
 }
@@ -187,7 +281,7 @@ func TestOpenCodeAdmissionBridge(t *testing.T) {
 			Schema int
 			Status string
 		}
-		if err := json.Unmarshal(reply.Bytes(), &result); err != nil || result.Schema != 1 || reply.Len() > 256 {
+		if err := json.Unmarshal(reply.Bytes(), &result); err != nil || result.Schema != 1 || reply.Len() > 512 {
 			t.Errorf("invalid bridge reply: %q, %v", &reply, err)
 		}
 		if bytes.Contains(reply.Bytes(), []byte(marker)) || bytes.Contains(reply.Bytes(), []byte(event.MessageID)) {
@@ -208,7 +302,7 @@ func TestOpenCodeAdmissionBridge(t *testing.T) {
 			t.Errorf("ineligible event returned %q", status)
 		}
 	}
-	if status := recordOpenCodeAdmission(strings.NewReader(strings.Repeat(" ", maxOpenCodeAdmission+1))); status != "skipped" {
+	if status, choice := recordOpenCodeAdmission(strings.NewReader(strings.Repeat(" ", maxOpenCodeAdmission+1))); status != "skipped" || choice != nil {
 		t.Fatalf("oversized JSON frame returned %q", status)
 	}
 	setPolicy(bytes.Replace(localOnly, []byte("history_turns = 100"), []byte("history_turns = 0"), 1))
@@ -283,7 +377,7 @@ func TestOpenCodeAdmissionBridge(t *testing.T) {
 	var out bytes.Buffer
 	if err := printRecordedDecision(&out, "", "--last"); err != nil ||
 		!strings.Contains(out.String(), "Shadow recommendation") ||
-		!strings.Contains(out.String(), "OpenCode controls delivery and model settings") ||
+		!strings.Contains(out.String(), "Check the assistant message for the served model and variant") ||
 		!strings.Contains(out.String(), "Configured · unknown") || !strings.Contains(out.String(), "Observed · unknown") {
 		t.Fatalf("recorded explanation: %s, %v", &out, err)
 	}

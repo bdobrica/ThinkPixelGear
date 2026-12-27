@@ -26,6 +26,8 @@ const (
 	openCodeBinaryLine = "const thinkgearBinary = "
 	// Published source from GEAR-025. Only the exact old diagnostics plugin is managed.
 	openCodeDiagnosticPluginHash = "2739ae1959d97432ba8b62a2554c2673517d03e56041707ee9daa31552cf1b18"
+	// Published GEAR-026 bridge body, excluding the installer-generated path.
+	openCodeShadowPluginHash = "3538e64e4d8ad03e59c116cf94ae19d3a32bf0109dc0fc921b24a5d1238dd0ca"
 )
 
 func openCodePluginDir() (string, error) {
@@ -174,7 +176,7 @@ func managedOpenCodePlugin(data []byte) bool {
 	encoded, hasPath := bytes.CutPrefix(line, []byte(openCodeBinaryLine))
 	_, bundledBody, _ := bytes.Cut(openCodePlugin, []byte("\n"))
 	var exe string
-	if !ok || !hasPath || !bytes.Equal(body, bundledBody) ||
+	if !ok || !hasPath || (!bytes.Equal(body, bundledBody) && fmt.Sprintf("%x", sha256.Sum256(body)) != openCodeShadowPluginHash) ||
 		json.Unmarshal(encoded, &exe) != nil || !filepath.IsAbs(exe) {
 		return false
 	}
@@ -183,12 +185,14 @@ func managedOpenCodePlugin(data []byte) bool {
 }
 
 type openCodeReport struct {
-	Schema          int    `json:"schema"`
-	Version         string `json:"version"`
-	DefaultProvider string `json:"defaultProvider"`
-	DefaultModel    string `json:"defaultModel"`
-	PrimaryProvider string `json:"primaryProvider"`
-	AdmissionBridge bool   `json:"admissionBridge"`
+	Schema          int                `json:"schema"`
+	Version         string             `json:"version"`
+	DefaultProvider string             `json:"defaultProvider"`
+	DefaultModel    string             `json:"defaultModel"`
+	PrimaryProvider string             `json:"primaryProvider"`
+	AdmissionBridge bool               `json:"admissionBridge"`
+	RoutingEligible bool               `json:"routingEligible"`
+	LastOverride    *openCodeSelection `json:"lastOverride"`
 	Hooks           struct {
 		Prompt  string `json:"prompt"`
 		Resolve string `json:"resolve"`
@@ -228,6 +232,10 @@ func readOpenCodeReport(dir string) (openCodeReport, error) {
 			len(model.Variants) > 32 || slices.ContainsFunc(model.Variants, func(id string) bool { return !openCodeID.MatchString(id) }) {
 			return openCodeReport{}, errors.New("invalid OpenCode model catalog")
 		}
+	}
+	if s := report.LastOverride; s != nil && (!openCodeZaiProvider(s.ProviderID) || !openCodeID.MatchString(s.ID) ||
+		(s.Variant != "" && !openCodeID.MatchString(s.Variant))) {
+		return openCodeReport{}, errors.New("invalid OpenCode resolver selection")
 	}
 	return report, nil
 }
@@ -310,7 +318,17 @@ func (r openCodeReport) print(out io.Writer, bridgeInstalled bool) error {
 			bridge = "observed"
 		}
 		fmt.Fprintf(&text, "  Go admission bridge: %s\n", bridge)
-		fmt.Fprintln(&text, "  Adapter mode: local shadow recommendations. Live routing and OpenCode privacy are unavailable.")
+		switch {
+		case r.LastOverride != nil:
+			fmt.Fprintln(&text, "  Adapter mode: same-provider routing observed in the primary resolver.")
+			fmt.Fprintf(&text, "  Last resolver override: %s / %s (variant: %s)\n", r.LastOverride.ProviderID, r.LastOverride.ID, valueOrUnknown(r.LastOverride.Variant))
+			fmt.Fprintln(&text, "  Verify the served model in OpenCode's assistant message.")
+		case r.RoutingEligible:
+			fmt.Fprintln(&text, "  Adapter mode: local shadow recommendations. No primary override has been observed for an eligible choice.")
+		default:
+			fmt.Fprintln(&text, "  Adapter mode: local shadow recommendations. No eligible routing choice has been observed.")
+		}
+		fmt.Fprintln(&text, "  OpenCode privacy is unavailable.")
 	} else {
 		fmt.Fprintln(&text, "  Adapter mode: diagnostics. Run thinkgear install opencode and reload to enable the admission bridge.")
 	}

@@ -33,6 +33,12 @@ type sharingPolicy struct {
 	ProtectedPaths []string `toml:"protected_paths"`
 }
 
+type rulePolicy struct {
+	ID      string               `toml:"id"`
+	Weight  float64              `toml:"weight"`
+	Choices map[string][]float64 `toml:"choices"`
+}
+
 type policy struct {
 	source        []byte
 	SchemaVersion int `toml:"schema_version"`
@@ -41,11 +47,7 @@ type policy struct {
 	} `toml:"router"`
 	Models  ordinaryBindings `toml:"models"`
 	Sharing sharingPolicy    `toml:"sharing"`
-	Rules   []struct {
-		ID      string               `toml:"id"`
-		Weight  float64              `toml:"weight"`
-		Choices map[string][]float64 `toml:"choices"`
-	} `toml:"rules"`
+	Rules   []rulePolicy     `toml:"rules"`
 }
 
 var ordinarySlots = [...]string{"low", "medium", "high"}

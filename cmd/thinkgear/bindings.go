@@ -16,7 +16,7 @@ type modelEfforts struct {
 	nativeDefault string
 }
 
-func configureOrdinarySlots(path string, p policy, models []catalogModel, input *bufio.Scanner, out, prompts io.Writer) error {
+func configureOrdinarySlots(path string, p policy, models []catalogModel, input *bufio.Scanner, out, prompts io.Writer) (ordinaryBindings, error) {
 	catalog := make(map[string]modelEfforts)
 	for _, model := range models {
 		var levels []string
@@ -27,13 +27,13 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 		}
 		if validBindingValue(model.ID) && len(levels) > 0 {
 			if _, duplicate := catalog[model.ID]; duplicate {
-				return errors.New("Codex catalog contains a duplicate model ID")
+				return ordinaryBindings{}, errors.New("Codex catalog contains a duplicate model ID")
 			}
 			catalog[model.ID] = modelEfforts{levels: levels, nativeDefault: model.DefaultEffort}
 		}
 	}
 	if len(catalog) == 0 {
-		return errors.New("Codex did not advertise any model with supported reasoning efforts")
+		return ordinaryBindings{}, errors.New("Codex did not advertise any model with supported reasoning efforts")
 	}
 	ids := slices.Sorted(maps.Keys(catalog))
 
@@ -42,11 +42,11 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 		slot := ordinarySlots[i]
 		if _, found := catalog[binding.ID]; !found {
 			if _, err := fmt.Fprintf(prompts, "%s slot: %q is unavailable. Advertised models: %s\n", slot, binding.ID, strings.Join(ids, ", ")); err != nil {
-				return err
+				return ordinaryBindings{}, err
 			}
 			choice, err := readSetupChoice(input, prompts, "Model ID", ids, false)
 			if err != nil {
-				return err
+				return ordinaryBindings{}, err
 			}
 			binding.ID = choice[0]
 		}
@@ -60,11 +60,11 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 		}
 		if len(missing) > 0 {
 			if _, err := fmt.Fprintf(prompts, "%s slot: %s does not advertise %s. Advertised efforts: %s\n", slot, binding.ID, strings.Join(missing, ", "), strings.Join(efforts.levels, ", ")); err != nil {
-				return err
+				return ordinaryBindings{}, err
 			}
 			choice, err := readSetupChoice(input, prompts, "Effort ladder (least to most, space-separated)", efforts.levels, true)
 			if err != nil {
-				return err
+				return ordinaryBindings{}, err
 			}
 			binding.ReasoningLevels = choice
 		}
@@ -75,11 +75,11 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 		}
 		if !slices.Contains(efforts.levels, defaultEffort) {
 			if _, err := fmt.Fprintf(prompts, "%s slot: the default effort is unavailable. Advertised efforts: %s\n", slot, strings.Join(efforts.levels, ", ")); err != nil {
-				return err
+				return ordinaryBindings{}, err
 			}
 			choice, err := readSetupChoice(input, prompts, "Default effort", efforts.levels, false)
 			if err != nil {
-				return err
+				return ordinaryBindings{}, err
 			}
 			binding.DefaultReasoning = choice[0]
 		}
@@ -87,11 +87,11 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 
 	saved, err := saveBindingChanges(path, p, resolved)
 	if err != nil {
-		return err
+		return ordinaryBindings{}, err
 	}
 	if saved {
 		if _, err := fmt.Fprintf(out, "Saved ordinary slot remaps to %s\n", path); err != nil {
-			return err
+			return ordinaryBindings{}, err
 		}
 	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -103,11 +103,12 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, input 
 		}
 		defaultEffort := binding.DefaultReasoning
 		if defaultEffort == "" {
-			defaultEffort = catalog[binding.ID].nativeDefault + " (native)"
+			binding.DefaultReasoning = catalog[binding.ID].nativeDefault
+			defaultEffort = binding.DefaultReasoning + " (native)"
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", ordinarySlots[i], binding.ID, levels, defaultEffort)
 	}
-	return table.Flush()
+	return resolved, table.Flush()
 }
 
 func readSetupChoice(in *bufio.Scanner, out io.Writer, label string, allowed []string, multiple bool) ([]string, error) {

@@ -99,16 +99,32 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	if err != nil {
 		return err
 	}
-	session := promptSession{disclosure: disclosure, privateRequested: command == "codex --private"}
-	session.checkoutHold = disclosure.checkCheckout()
 	input := bufio.NewScanner(in)
 	input.Buffer(make([]byte, 4096), 64<<10)
-	if session.holdReason() == "" {
+	session := promptSession{
+		disclosure:       disclosure,
+		checkoutHold:     disclosure.checkCheckout(),
+		privateRequested: command == "codex --private",
+	}
+	session.setupOrdinary = func() error {
+		rubrics, err := bundledRubrics()
+		if err != nil {
+			return err
+		}
 		models, err := loadCodexCatalog()
 		if err != nil {
 			return err
 		}
-		if err := configureOrdinarySlots(path, p, models, input, out, prompts); err != nil {
+		bindings, err := configureOrdinarySlots(path, p, models, input, out, prompts)
+		if err != nil {
+			return err
+		}
+		session.rubrics, session.bindings = rubrics, bindings
+		session.setupOrdinary = nil
+		return nil
+	}
+	if session.holdReason() == "" {
+		if err := session.setupOrdinary(); err != nil {
 			return err
 		}
 	}

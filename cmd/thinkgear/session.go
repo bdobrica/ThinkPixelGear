@@ -20,6 +20,11 @@ type promptSession struct {
 	privateRequested bool
 	sensitiveOnce    bool
 	sensitivePinned  bool
+	setupOrdinary    func() error
+	rubrics          localRubrics
+	bindings         ordinaryBindings
+	task             taskState
+	lastChoice       routeChoice
 }
 
 func (s *promptSession) holdReason() string {
@@ -54,24 +59,29 @@ func (s *promptSession) run(input *bufio.Scanner, out io.Writer) error {
 			}
 			return nil
 		}
-		message, exit := s.handleInput(input.Text())
+		prompt := input.Text()
+		line := strings.TrimSpace(prompt)
+		if line == "" {
+			continue
+		}
+		message, exit := s.handleControl(line)
 		if exit {
 			return nil
 		}
-		if message != "" {
-			if _, err := fmt.Fprintln(out, message); err != nil {
+		if message == "" {
+			var err error
+			message, err = s.previewPrompt(prompt)
+			if err != nil {
 				return err
 			}
+		}
+		if _, err := fmt.Fprintln(out, message); err != nil {
+			return err
 		}
 	}
 }
 
-func (s *promptSession) handleInput(input string) (message string, exit bool) {
-	line := strings.TrimSpace(input)
-	if line == "" {
-		return "", false
-	}
-	// Controls use a trimmed view. Disclosure sees the original input.
+func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	command, args := line, ""
 	if boundary := strings.IndexFunc(line, unicode.IsSpace); boundary >= 0 {
 		command, args = line[:boundary], strings.TrimSpace(line[boundary:])
@@ -87,6 +97,9 @@ func (s *promptSession) handleInput(input string) (message string, exit bool) {
 		}
 		return "Ordinary preview. No Codex thread or turn is active.", false
 	case "/why":
+		if s.lastChoice.slot != "" {
+			return "Last recommendation · " + s.lastChoice.String(), false
+		}
 		return "No routing decision yet.", false
 	case "/resume":
 		return "Resume is unavailable in the preview.", false
@@ -136,7 +149,10 @@ func (s *promptSession) handleInput(input string) (message string, exit bool) {
 	if strings.HasPrefix(command, "/") && !strings.ContainsAny(command[1:], "/\\.") {
 		return "Unknown local command. Enter /help for controls.", false
 	}
+	return "", false
+}
 
+func (s *promptSession) previewPrompt(input string) (string, error) {
 	reason := s.holdReason()
 	s.sensitiveOnce = false
 	if reason == "" {
@@ -146,13 +162,21 @@ func (s *promptSession) handleInput(input string) (message string, exit bool) {
 		reason = s.disclosure.checkPrompt(input)
 	}
 	if reason != "" {
-		return "Held locally. " + reason, false
+		return "Held locally. " + reason, nil
 	}
-	return "Prompt passed local checks. Codex submission is unavailable in the preview.", false
+	if s.setupOrdinary != nil {
+		if err := s.setupOrdinary(); err != nil {
+			return "", err
+		}
+	}
+	s.lastChoice, s.task = s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
+	return "Prompt passed local checks. Recommendation · " + s.lastChoice.String() +
+		"\nCodex submission is unavailable in the preview.", nil
 }
 
 func (s *promptSession) requestPrivacy() string {
 	s.privateRequested = true
 	s.sensitiveOnce, s.sensitivePinned = false, false
+	s.task, s.lastChoice = taskState{}, routeChoice{}
 	return "Held locally. " + privateHold
 }

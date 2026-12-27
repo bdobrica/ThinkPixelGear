@@ -4,7 +4,7 @@
 
 Give your coding agent a task. ThinkPixelGear picks a model and reasoning level before each turn and shows which rules led to that choice. Inspect the full decision tree, watch decisions as you work or check whether the agent confirmed the requested model.
 
-ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots, inspect the catalog and try the local prompt preview. Live turns and [inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
+ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots, inspect the catalog and preview local model and effort recommendations. Live turns and [inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
 
 ## Set up the Codex slots
 
@@ -16,7 +16,11 @@ go run ./cmd/thinkgear codex
 
 `thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices, prints the bindings and opens a local preview.
 
-Enter `/status`, `/why` or `/help` in the preview. Type a short prompt to try the local disclosure checks. For example, `Read .env.local` is held with the bundled policy. Use `/exit` or end of input to leave. The preview creates zero threads and submits zero turns.
+Type a prompt to see its recommended slot, model, effort and decisive rule. In a checkout with a README, try “Change the documented flag from 10 to 30.” Then try “Why does that flag sometimes get ignored?” Enter `/why` to see the last recommendation again.
+
+To try the follow-up rule, enter “The cause is known. The config loader overrides the flag.” followed by “Keep going.” Then enter “Investigate why the flag is ignored. The cause is still unknown.” and repeat “Keep going.” The bundled rubrics recommend low effort for the known fix and high effort for the open investigation. The preview uses cues from your prompts and a few checkout facts. It creates zero threads and submits zero turns.
+
+The preview still holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.
 
 `/sensitive` holds the next prompt. `/privacy on` holds ordinary input until `/privacy off`. Start in that held state with `thinkgear codex --private`, which also skips catalog lookup. Private execution and the sensitive destination are planned.
 

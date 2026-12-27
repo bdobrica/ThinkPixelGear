@@ -18,6 +18,12 @@ func TestCodexPreviewAfterRemap(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Chdir(dir)
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("Example: --timeout 10\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	log := filepath.Join(dir, "rpc.log")
 	t.Setenv("PATH", dir)
 	t.Setenv("GEAR_FIXTURE_LOG", log)
@@ -52,6 +58,11 @@ done
 		"/sensitive", "/why", "Check the sensitive fixture.",
 		"/privacy on", "/auto", "Check the private fixture.",
 		"/privacy off", "Change the documented flag from 10 to 30.",
+		"The cause is known. The config loader overwrites the explicit timeout.",
+		"/status", "Keep going.", "/why",
+		"Investigate why the timeout is ignored. The cause is still unknown.",
+		"Read .env.ignored before proceeding.", "Keep going.", "/why",
+		"/privacy on", "/privacy off", "/why", "Keep going.",
 		"/exit", "This line is past exit.",
 	}, "\n"))
 	var out, diagnostics bytes.Buffer
@@ -59,19 +70,25 @@ done
 		t.Fatal(err)
 	}
 	for message, count := range map[string]int{
-		"Ordinary preview. No Codex thread or turn is active.":      1,
-		"No routing decision yet.":                                  2,
-		"Held locally. The prompt appears to contain a credential.": 2,
-		"Held locally. The prompt names a protected path.":          1,
-		"Held locally. " + sensitiveHold:                            1,
-		"Held locally. " + privateHold:                              3,
-		"Prompt passed local checks.":                               1,
+		"Ordinary preview. No Codex thread or turn is active.":                                  2,
+		"No routing decision yet.":                                                              3,
+		"Held locally. The prompt appears to contain a credential.":                             2,
+		"Held locally. The prompt names a protected path.":                                      2,
+		"Held locally. " + sensitiveHold:                                                        1,
+		"Held locally. " + privateHold:                                                          4,
+		"Prompt passed local checks.":                                                           6,
+		"Recommendation · low slot · gpt-6-luna · low effort (scope · one_known_edit)":          1,
+		"Recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":            1,
+		"Last recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":       1,
+		"Recommendation · high slot · gpt-6-luna · high effort (followup · investigation)":      1,
+		"Last recommendation · high slot · gpt-6-luna · high effort (followup · investigation)": 1,
+		"Recommendation · medium slot · gpt-6-luna · medium effort (scope · unclear)":           2,
 	} {
 		if got := strings.Count(out.String(), message); got != count {
 			t.Errorf("%q occurred %d times, want %d in %q", message, got, count, &out)
 		}
 	}
-	for _, private := range []string{"synthetic-jev-value", "synthetic-openai-value", ".env.local", "Check the private fixture.", "documented flag", "past exit"} {
+	for _, private := range []string{"synthetic-jev-value", "synthetic-openai-value", ".env.local", ".env.ignored", "Check the private fixture.", "documented flag", "Keep going.", "past exit"} {
 		if strings.Contains(out.String()+diagnostics.String(), private) {
 			t.Error("prompt content appeared in output or diagnostics")
 		}

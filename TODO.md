@@ -37,7 +37,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 ### Installation and inspection check
 
 - [x] **GEAR-045** Ran the [installation and inspection trial](PLAN.md#installation-and-inspection-trial) with Codex CLI 0.180.0 and loopback fixtures. Verified the default local route for a README edit and an investigation in one thread, including saved arithmetic, settings readback, actual request pairs and redacted inspection output. Reinstall preserved the edited policy and both decisions byte for byte.
-- [ ] **GEAR-046** Close concrete gaps with a bad checksum, an interrupted download, a concurrent initialization, a full history directory or two active sessions. A failed upgrade must preserve the previous binary and policy. A failed viewer must never duplicate a prompt.
+- [x] **GEAR-046** Verified that a bad checksum and an interrupted HTTPS transfer preserve the installed binary and edited policy, and that concurrent installers publish one complete policy. Added a disk-full diagnostic and verified that earlier records and in-session `/why` remain available. Killed a viewer during two overlapping Codex turns and verified one delivery per prompt and distinct saved decision IDs.
 
 ## Measure early
 

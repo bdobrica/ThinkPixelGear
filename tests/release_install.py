@@ -3,6 +3,7 @@
 
 import argparse
 from bisect import bisect_right
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -42,13 +43,19 @@ class ReleaseFixture(BaseHTTPRequestHandler):
             data = self.server.script
         elif self.path == f"/{VERSION}/{ASSET}":
             data = self.server.asset
+            if self.server.download_gate is not None:
+                self.server.download_gate.wait(timeout=10)
         else:
             self.send_error(404)
             return
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        if self.server.interrupt_download and self.path == f"/{VERSION}/{ASSET}":
+            # The peer closes the connection after delivering only part of the asset.
+            self.wfile.write(data[:65536])
+        else:
+            self.wfile.write(data)
 
 
 class InstallResponses(ResponsesFixture):
@@ -253,6 +260,23 @@ def run_trial(root, server, codex, cert):
     assert str(explicit).encode() in result.stdout and explicit.read_bytes() == defaults
     assert not (root / "unused").exists()
 
+    # Both installers start from an absent policy and share the same destination.
+    concurrent = root / "concurrent config" / "policy.toml"
+    server.download_gate = threading.Barrier(2)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            upgrades = [pool.submit(install, "--config", concurrent) for _ in range(2)]
+            for upgrade in upgrades:
+                assert str(concurrent).encode() in upgrade.result().stdout
+    finally:
+        server.download_gate = None
+    assert concurrent.read_bytes() == defaults
+    assert stat.S_IMODE(concurrent.stat().st_mode) == 0o600
+    assert stat.S_IMODE(concurrent.parent.stat().st_mode) == 0o700
+    assert list(concurrent.parent.iterdir()) == [concurrent]
+    assert list(installed.parent.iterdir()) == [installed]
+    assert hashlib.sha256(installed.read_bytes()).hexdigest() == expected_digest
+
     edited = defaults.replace(b"weight = 1.0", b"weight = 1.75 # local preference", 1)
     assert edited != defaults
     policy_path.write_bytes(edited)
@@ -270,17 +294,22 @@ def run_trial(root, server, codex, cert):
     assert inspect("explain", "--last", "--json") == changed
     assert {path: path.read_bytes() for path in saved} == saved
 
-    # A bad download fails before config is read or the old executable is replaced.
+    # A bad digest and an incomplete transfer both leave the installation usable.
     old_inode = installed.stat().st_ino
-    server.asset = b"#!/bin/sh\n: > \"$HOME/unverified-executed\"\n"
-    failed = install(check=False)
-    assert failed.returncode != 0 and b"SHA-256 mismatch" in failed.stderr, failed
-    assert not (home / "unverified-executed").exists()
-    assert installed.stat().st_ino == old_inode
-    assert hashlib.sha256(installed.read_bytes()).hexdigest() == expected_digest
-    assert policy_path.stat().st_ino == policy_inode and policy_path.read_bytes() == edited
-    assert list(installed.parent.iterdir()) == [installed]
-    assert server.requests == [f"/{VERSION}/install.sh"] + [f"/{VERSION}/{ASSET}"] * 4, server.requests
+    for interrupted, diagnostic in ((False, b"SHA-256 mismatch"), (True, b"Binary download failed")):
+        server.asset = original if interrupted else b"#!/bin/sh\n: > \"$HOME/unverified-executed\"\n"
+        server.interrupt_download = interrupted
+        unused = root / "unused policy" / "thinkgear.toml"
+        failed = install("--config", unused, check=False)
+        assert failed.returncode != 0 and diagnostic in failed.stderr and not failed.stdout, failed
+        assert not unused.parent.exists() and not (home / "unverified-executed").exists()
+        assert installed.stat().st_ino == old_inode
+        assert hashlib.sha256(installed.read_bytes()).hexdigest() == expected_digest
+        assert policy_path.stat().st_ino == policy_inode and policy_path.read_bytes() == edited
+        assert list(installed.parent.iterdir()) == [installed]
+        assert inspect("explain", "--last", "--json") == changed
+        assert {path: path.read_bytes() for path in saved} == saved
+    assert server.requests == [f"/{VERSION}/install.sh"] + [f"/{VERSION}/{ASSET}"] * 7, server.requests
 
 
 def main():
@@ -300,6 +329,8 @@ def main():
         context.load_cert_chain(cert, key)
         with ThreadingHTTPServer(("127.0.0.1", 0), ReleaseFixture) as server:
             server.requests = []
+            server.download_gate = None
+            server.interrupt_download = False
             server.socket = context.wrap_socket(server.socket, server_side=True)
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
@@ -308,7 +339,7 @@ def main():
             finally:
                 server.shutdown()
                 thread.join()
-    print("Release install, two Codex routes, offline inspection, reinstall and digest rejection passed.")
+    print("Release routing, concurrent install, reinstall, digest rejection and interrupted transfer passed.")
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@ The [release installer](PLAN.md#install-and-initialize) supports Linux amd64. Us
 curl -q -fsSL --proto '=https' --proto-redir '=https' "$THINKGEAR_INSTALL_URL" | sh
 ```
 
-The installer checks the downloaded binary's SHA-256 digest before running it. It installs `~/.local/bin/thinkgear` and creates `thinkgear.toml` from the bundled defaults in `$XDG_CONFIG_HOME/thinkgear` or `~/.config/thinkgear`. To pick a different policy path, pipe to `sh -s -- --config /path/to/thinkgear.toml`. Rerunning it preserves your edits. It prints the installed paths and any needed PATH change. You can also use `~/.local/bin/thinkgear` directly.
+The installer checks the downloaded binary's SHA-256 digest before running it. It installs `~/.local/bin/thinkgear` and creates `thinkgear.toml` from the bundled defaults in `$XDG_CONFIG_HOME/thinkgear` or `~/.config/thinkgear`. To pick a different policy path, pipe to `sh -s -- --config /path/to/thinkgear.toml`. Rerunning it preserves your edits. If the download fails or the digest differs, you can still use the previously installed binary and policy. A successful install prints the installed paths and any needed PATH change. You can also use `~/.local/bin/thinkgear` directly.
 
 Start with **complexity and reasoning only**. Local rules choose among low, medium and high. You need your usual coding agent access. No classifier key, fourth model or local inference server is required.
 
@@ -105,6 +105,8 @@ Try “Build a CSV importer” in an empty checkout, then try it in a fresh sess
 With the bundled policy, the empty project selects high and the specified project selects medium. Enter `/why` after each turn to see the bootstrap choice. A narrow README typo skips bootstrap and adds zero weight from that branch.
 
 The owner-only journal keeps the most recent 100 ordinary decisions per checkout by default. It lives in `$XDG_STATE_HOME/thinkgear/history` or `~/.local/state/thinkgear/history` on Linux, macOS and the BSDs. It omits prompts, file contents, keys, private turns and attempts with a pending private handoff. Set `history_turns` under `[inspection]` to change retention on the next save. A value of `0` stops new saves and watch updates and leaves `/why` available. Use `thinkgear history clear` to remove previously saved decisions and live updates.
+
+If history storage fills up, the launcher reports the save failure and keeps the latest decision available through `/why` for that session. Previously saved decisions remain available through `explain`.
 
 Enter `/ok` when you accept the latest recorded result, `/corrected` when you had to fix it, `/stuck` when the work is still unresolved or `/abandon` when you stop pursuing it. Each control updates the tag locally. See the user outcome and Codex’s turn status in `/why` and `thinkgear explain`.
 

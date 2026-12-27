@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -20,6 +21,7 @@ const (
 
 var (
 	errHistoryStorage  = errors.New("decision history storage is unavailable or lacks owner-only permissions")
+	errHistoryFull     = errors.New("local state storage is full")
 	errHistoryFormat   = errors.New("decision history has an invalid or unsupported record")
 	errHistoryPlatform = errors.New("owner-only decision history is unavailable on this platform")
 	historyLookupID    = regexp.MustCompile(`^t[1-9][0-9]*(?:-[A-Z2-7]{26})?$`)
@@ -142,7 +144,7 @@ func writeDecisionHistory(path string, lines [][]byte) error {
 	return publishStateFile(path, func(f *os.File) error {
 		for _, line := range lines {
 			if _, err := f.Write(append(line, '\n')); err != nil {
-				return errHistoryStorage
+				return stateStorageError(err)
 			}
 		}
 		return nil
@@ -199,7 +201,7 @@ func publishStateFile(path string, write func(*os.File) error) error {
 	}
 	f, err := os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return errHistoryStorage
+		return stateStorageError(err)
 	}
 	defer os.Remove(temp)
 	defer f.Close()
@@ -207,15 +209,22 @@ func publishStateFile(path string, write func(*os.File) error) error {
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		return errHistoryStorage
+		return stateStorageError(err)
 	}
 	if err := f.Close(); err != nil {
-		return errHistoryStorage
+		return stateStorageError(err)
 	}
 	if err := os.Rename(temp, path); err != nil {
-		return errHistoryStorage
+		return stateStorageError(err)
 	}
 	return nil
+}
+
+func stateStorageError(err error) error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return errHistoryFull
+	}
+	return errHistoryStorage
 }
 
 func removeHistoryFile(path string) error {

@@ -40,7 +40,7 @@ The trial downloads the staged installer and binary over loopback HTTPS using th
 
 The expected edit scores are C=0.10 and R=0.20, selecting Luna/low. The investigation adds the weight-2 follow-up to the weight-1 scope result for C=0.95 and R=0.90, selecting Astra/high. The trial recomputes both results from the saved evidence, matches the requested pair to settings readback and the actual Responses requests, and checks the corresponding watch events and offline explanations. The investigation runs the CLI with and without its config file to verify the override.
 
-The release trial covers default, XDG and explicit policy paths, byte-for-byte policy preservation, a bad digest, and unchanged decision records across reinstall. It also checks that a blocked synthetic credential reaches neither the coding fixture nor inspection output and that inspection omits the original prompts and a tool-output marker. The [watch trial](tests/watch_workflow.py) also exercises JSON events and a paused viewer. The [combined adapter check](#combined-adapter-check) verifies private-marker redaction. GEAR-046 tracks the remaining installation and inspection failure cases.
+The release trial covers default, XDG and explicit policy paths and verifies that two concurrent installers publish one complete default policy. It checks that a checksum mismatch and a transfer interrupted before the advertised length preserve the previous executable, edited policy and decision records. It also checks that a blocked synthetic credential reaches neither the coding fixture nor inspection output and that inspection omits the original prompts and a tool-output marker. The [watch recovery trial](#inspect-the-decision-tree) covers two active sessions and a full history directory. The [combined adapter check](#combined-adapter-check) verifies private-marker redaction.
 
 ## First working session
 
@@ -244,7 +244,19 @@ flowchart TD
 
 Watch polls the journal and a separate owner-only file of recent acknowledged starts. Both use the same per-checkout retention limit. The start stores the safe selection and any verified settings readback. The journal adds terminal status and any reported reroute. The viewer reads without taking the launcher’s writer lock or sending replies. It can recover missed starts from retained final records, and a lost acknowledgment yields delivery unknown. If storage fails, keep `/why` in memory and report the gap. Observation cannot trigger resubmission.
 
-Run `python3 tests/watch_workflow.py /path/to/thinkgear /path/to/codex` in a loopback-only Linux network namespace. The fixture holds a tool continuation open while watch reads the selection and confirmation, then pauses the text watcher while the launcher finishes and submits a second prompt. It compares rule IDs, cutoffs, the selection override and a skipped reason across the views and checks single-request acknowledgments, history disabled and redaction.
+Run `python3 tests/watch_workflow.py /path/to/thinkgear /path/to/codex` in a loopback-only Linux network namespace. The fixture holds a tool continuation open while watch reads the selection and confirmation, then pauses the text watcher while the launcher finishes and submits a second prompt. It compares rule IDs, cutoffs, the selection override and a skipped reason across the views and checks single-request acknowledgments, history disabled and redaction. It also holds open two turns in separate Codex sessions sharing a checkout and kills one viewer after both acknowledgments. Each original prompt reaches the fixture once, the surviving viewer reports both completions, and the full decision IDs resolve to the correct saved turns.
+
+To include the history capacity check, mount an empty 1 MiB tmpfs for the trial:
+
+```sh
+bwrap --unshare-user --unshare-net --die-with-parent \
+  --ro-bind / / --tmpfs /run --dev /dev --proc /proc --bind /tmp /tmp \
+  --size 1048576 --tmpfs /run/history-test \
+  -- env PYTHONDONTWRITEBYTECODE=1 python3 tests/watch_workflow.py \
+  "$(command -v thinkgear)" "$(command -v codex)" --history-volume /run/history-test
+```
+
+The fixture fills only the disposable mount. It verifies a disk-full diagnostic, a completed turn with an in-memory `/why`, unchanged earlier records and successful saves after space is freed.
 
 Use `--json` on `tree`, `explain` and `watch`. The current `version` is 1. `tree` exports the compiled `policy` and its eligible bindings. `explain` exports the original `policy`, recorded `steps`, scores and dispatch evidence, and reports whether the current policy differs. With `watch --json`, stdout carries one object per line. Each event carries a `decision_id`. A `selection` contains the requested pair and selection source. A `host_confirmation` contains the acknowledged turn ID and any separate settings readback. A `completion`, `outcome` or `shadow_recommendation` carries a `decision` with the same evidence as `explain`. Missing settings readback in a confirmation appears as `configured: null`. Use `--mermaid` on `tree` and `explain` for flowcharts with escaped labels.
 

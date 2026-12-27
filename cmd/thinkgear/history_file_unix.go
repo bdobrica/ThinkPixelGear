@@ -12,7 +12,7 @@ import (
 func checkHistoryDirectory(path string, create bool) error {
 	if create {
 		if err := os.MkdirAll(path, 0700); err != nil {
-			return errHistoryStorage
+			return stateStorageError(err)
 		}
 	}
 	return checkOwnedDirectory(path, true)
@@ -41,7 +41,7 @@ func openOwnedFile(path string, flags int, ownerOnly bool) (*os.File, error) {
 		return nil, os.ErrNotExist
 	}
 	if err != nil {
-		return nil, errHistoryStorage
+		return nil, stateStorageError(err)
 	}
 	f := os.NewFile(uintptr(fd), path)
 	info, err := f.Stat()

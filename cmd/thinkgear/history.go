@@ -111,10 +111,14 @@ func readDecisionHistory(path string) ([][]byte, error) {
 }
 
 func saveDecisionHistory(path string, record decisionRecord, limit int) error {
+	return saveCheckoutRecord(path, path, record, limit)
+}
+
+func saveCheckoutRecord(journal, path string, record decisionRecord, limit int) error {
 	if err := checkHistoryDirectory(filepath.Dir(path), true); err != nil {
 		return err
 	}
-	lock, err := lockHistory(path)
+	lock, err := lockHistory(journal)
 	if err != nil {
 		return err
 	}
@@ -238,11 +242,10 @@ func clearDecisionHistory(out io.Writer) error {
 			return err
 		}
 		defer lock.Close()
-		if err := removeHistoryFile(path + ".tmp"); err != nil {
-			return err
-		}
-		if err := removeHistoryFile(path); err != nil {
-			return err
+		for _, file := range []string{path + ".tmp", path, watchStartPath(path) + ".tmp", watchStartPath(path)} {
+			if err := removeHistoryFile(file); err != nil {
+				return err
+			}
 		}
 		if err := clearOrdinaryBlocks(path); err != nil {
 			return err

@@ -55,7 +55,7 @@ codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
 explain         Show a saved decision for the current checkout.
 replay          Compare saved decisions with a revised policy offline.
-watch           Follow newly saved decisions for the current checkout.
+watch           Follow live decisions and shadow recommendations for the current checkout.
 stats           Compare saved ordinary turns, fixed-slot baselines and host usage.
 history clear   Delete saved decisions for the current checkout.
 install codex   Register the recommendation-only Codex hook for review.

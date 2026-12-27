@@ -393,6 +393,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	decision.id = s.nextDecisionID
 	previous := s.thread
 	submitted := false
+	watchGap := false
 	measure := s.recordHistory && current.Inspection.HistoryTurns > 0 && trackTask
 	if measure {
 		if s.historySession == "" {
@@ -417,6 +418,8 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 			if err != nil {
 				decision.historyGap = true
 				fmt.Fprintf(out, "Decision history could not be saved. %s. /why is still available in this session.\n", err)
+			} else if watchGap {
+				fmt.Fprintln(out, "The live decision update could not be saved. The final decision is available in /why and explain.")
 			}
 		}()
 	}
@@ -479,6 +482,17 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	turnStart := time.Now()
 	options := turnOptions{approvedNote: note, measure: measure}
+	if measure {
+		options.onStarted = func(turnID string) {
+			started := *decision
+			started.turn.ID, started.recordedDispatch = turnID, watchStarted
+			path, err := decisionHistoryPath(s.disclosure)
+			if err == nil {
+				err = saveCheckoutRecord(path, watchStartPath(path), decisionReceipt(started, s.historySession), current.Inspection.HistoryTurns)
+			}
+			watchGap = err != nil
+		}
+	}
 	if trackTask {
 		options.usageBaseline = s.thread.usageTotal
 	}

@@ -134,6 +134,23 @@ type decisionStep struct {
 
 func policyDigest(source []byte) string { return fmt.Sprintf("%x", sha256.Sum256(source)) }
 
+// The live and final records use the same safe selection and host settings.
+func decisionReceipt(d routeDecision, session string) decisionRecord {
+	record := decisionRecord{
+		Version: decisionRecordVersion, Session: session, Number: d.id,
+		Slot: d.slot, Rule: d.rule, Choice: d.choice,
+		Requested: decisionSettings{historyIdentifier(d.provider), historyIdentifier(d.model), historyIdentifier(d.effort)},
+		Dispatch:  d.recordedDispatch, SettingsCheck: d.settingsStatus,
+	}
+	if d.configured.model != "" {
+		record.Configured = &decisionSettings{record.Requested.Provider, historyIdentifier(d.configured.model), historyIdentifier(d.configured.effort)}
+	}
+	if nativeTurnID.MatchString(d.turn.ID) && historyIdentifier(d.turn.ID) != "" {
+		record.TurnID = d.turn.ID
+	}
+	return record
+}
+
 func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog []catalogModel, elapsed time.Duration) decisionRecord {
 	snapshot := decisionPolicy{
 		Hash: policyDigest(p.source), Cuts: d.cuts, DefaultSlot: ordinarySlots[p.rubrics.defaultSlot],
@@ -146,17 +163,13 @@ func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog
 			rule.id, rule.needs, rule.when, rule.inputs, rule.weight, rule.choices,
 		})
 	}
-	record := decisionRecord{
-		Version: decisionRecordVersion, Session: session, Number: d.id, Policy: snapshot,
-		Weight: d.weight, Totals: d.totals, Scores: d.scores, OrdinarySlot: d.ordinarySlot,
-		Slot: d.slot, Source: d.selectionSource, Rule: d.rule, Choice: d.choice, Fallback: recordedSensitiveFallback(d.fallback),
-		Requested: decisionSettings{historyIdentifier(d.provider), historyIdentifier(d.model), historyIdentifier(d.effort)},
-		Dispatch:  d.recordedDispatch, SettingsCheck: d.settingsStatus, HistoryMode: d.providerHistoryMode,
-		TurnStatus: d.turn.Status, Usage: d.turn.usage, EffortIndex: d.effortIndex, EffortCount: d.effortCount,
-		EffortPinned: d.effortPinned, Elapsed: elapsed,
-		Task:  d.taskAdjustment,
-		Cache: d.cacheAdjustment,
-	}
+	record := decisionReceipt(d, session)
+	record.Policy = snapshot
+	record.Weight, record.Totals, record.Scores, record.OrdinarySlot = d.weight, d.totals, d.scores, d.ordinarySlot
+	record.Source, record.Fallback, record.HistoryMode = d.selectionSource, recordedSensitiveFallback(d.fallback), d.providerHistoryMode
+	record.TurnStatus, record.Usage = d.turn.Status, d.turn.usage
+	record.EffortIndex, record.EffortCount, record.EffortPinned = d.effortIndex, d.effortCount, d.effortPinned
+	record.Elapsed, record.Task, record.Cache = elapsed, d.taskAdjustment, d.cacheAdjustment
 	if d.classifierProvider == "openai" {
 		record.OpenAICalls, record.OpenAIElapsed = d.classifierCalls, d.classifierTime
 	} else {
@@ -164,12 +177,6 @@ func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog
 	}
 	if d.providerHistoryMode != "" {
 		record.ProviderFrom = historyIdentifier(from)
-	}
-	if d.configured.model != "" {
-		record.Configured = &decisionSettings{record.Requested.Provider, historyIdentifier(d.configured.model), historyIdentifier(d.configured.effort)}
-	}
-	if nativeTurnID.MatchString(d.turn.ID) && historyIdentifier(d.turn.ID) != "" {
-		record.TurnID = d.turn.ID
 	}
 	if d.turn.reroute.To != "" {
 		// Reports can carry arbitrary strings. Keep the event but identify

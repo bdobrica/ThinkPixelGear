@@ -74,10 +74,13 @@ Codex keeps the transcript in its own local state. ThinkPixelGear stores an owne
 | The last decision’s evaluated and skipped rules and scores | `/why` in the session |
 | The last recorded decision, including skipped branches | `thinkgear explain --last` |
 | A specific saved decision | `thinkgear explain <decision-id>` |
+| New choices, host confirmations and completions | `thinkgear watch` |
 | How a revised policy scores saved evidence | `thinkgear replay` |
 | Delete the saved decisions for this checkout | `thinkgear history clear` |
 
 Copy the full decision ID shown by `/why` for lookup. A short ID such as `t42` also works when it identifies a single saved decision in the checkout.
+
+Run `thinkgear watch` in a second terminal in the same checkout before submitting a prompt. When Codex acknowledges the turn, watch shows the selection and acknowledgment under one decision ID, including settings readback in strict mode. The same ID appears on completion and in `explain`. Tool continuations keep that ID. A lost acknowledgment appears as delivery unknown, and the served model appears as unknown unless Codex reports a reroute. The launcher runs independently of the viewer, which can miss updates that age out of retention while it is paused.
 
 For the investigative follow-up, `/why` might show the following path for decision `t42`.
 
@@ -97,7 +100,7 @@ Try “Build a CSV importer” in an empty checkout, then try it in a fresh sess
 
 With the bundled policy, the empty project selects high and the specified project selects medium. Enter `/why` after each turn to see the bootstrap choice. A narrow README typo skips bootstrap and adds zero weight from that branch.
 
-The owner-only journal keeps the most recent 100 ordinary decisions per checkout by default. It lives in `$XDG_STATE_HOME/thinkgear/history` or `~/.local/state/thinkgear/history` on Linux, macOS and the BSDs. It omits prompts, file contents, keys, private turns and attempts with a pending private handoff. Set `history_turns` under `[inspection]` to change retention on the next save. A value of `0` stops new saves and leaves `/why` available. Use `thinkgear history clear` to remove previously saved decisions.
+The owner-only journal keeps the most recent 100 ordinary decisions per checkout by default. It lives in `$XDG_STATE_HOME/thinkgear/history` or `~/.local/state/thinkgear/history` on Linux, macOS and the BSDs. It omits prompts, file contents, keys, private turns and attempts with a pending private handoff. Set `history_turns` under `[inspection]` to change retention on the next save. A value of `0` stops new saves and watch updates and leaves `/why` available. Use `thinkgear history clear` to remove previously saved decisions and live updates.
 
 Enter `/ok` when you accept the latest recorded result, `/corrected` when you had to fix it, `/stuck` when the work is still unresolved or `/abandon` when you stop pursuing it. Each control updates the tag locally. See the user outcome and Codex’s turn status in `/why` and `thinkgear explain`.
 

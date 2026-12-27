@@ -38,6 +38,9 @@ class ResponsesFixture(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.respond(body)
+
+    def respond(self, body):
         requests = self.server.requests
         index = len(requests)
         requests.append(body)
@@ -222,6 +225,8 @@ archive_recipient = {json.dumps(recipient)}
     records = [json.loads(line) for line in before.splitlines()]
     assert [r["dispatch"] for r in records] == ["shadow", "finished", "finished"]
     assert [r.get("outcome") for r in records] == [None, "accepted", "accepted"]
+    starts = [json.loads(line) for line in journal.with_suffix(".jsonl.started").read_text().splitlines()]
+    assert [(r["session"], r["number"]) for r in starts] == [(r["session"], r["number"]) for r in records[1:]]
     offline = dict(env, PATH=str(root / "empty-path"))
     candidate = root / "candidate.toml"
     candidate.write_text(policy_path.read_text().replace('open_investigation = [0.95, 0.90]',

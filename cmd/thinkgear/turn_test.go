@@ -130,6 +130,7 @@ done
 		{"edit policy between turns", "codex", true, "save"},
 		{"history disabled", "codex", false, "disabled"},
 		{"history storage unavailable", "codex", false, "unavailable"},
+		{"live update unavailable", "codex", false, "live unavailable"},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			state := t.TempDir()
@@ -140,6 +141,15 @@ done
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(historyDir, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if trial.history == "live unavailable" {
+				journal, err := currentDecisionHistory()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(watchStartPath(journal), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -267,9 +277,12 @@ done
 				if !strings.Contains(out.String(), "Decision history could not be saved.") {
 					t.Fatal("missing history warning")
 				}
-			case "save":
+			case "save", "live unavailable":
 				if err := checkHistoryDirectory(historyDir, false); errors.Is(err, errHistoryPlatform) {
 					return
+				}
+				if trial.history == "live unavailable" && strings.Count(out.String(), "The live decision update could not be saved.") != 2 {
+					t.Fatal("missing live update warning")
 				}
 				journal, err := currentDecisionHistory()
 				if err != nil {
@@ -414,8 +427,20 @@ func TestMissingTurnStartReplyEndsSessionWithoutReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, err := readDecisionRecord(path, "--last")
-	if !errors.Is(err, errHistoryPlatform) && (err != nil || record.Number != 1 ||
-		record.Dispatch != "delivery_unknown" || record.TurnStatus != "" || record.TurnID != "") {
+	if errors.Is(err, errHistoryPlatform) {
+		return
+	}
+	if err != nil || record.Number != 1 || record.Dispatch != "delivery_unknown" || record.TurnStatus != "" || record.TurnID != "" {
 		t.Fatalf("journal treated unacknowledged events as a confirmed turn: %+v, %v", record, err)
+	}
+	if _, err := os.Stat(watchStartPath(path)); !os.IsNotExist(err) {
+		t.Fatalf("unacknowledged turn published a live start: %v", err)
+	}
+	var watch bytes.Buffer
+	if _, err := showNewDecisions(path, nil, &watch); err != nil ||
+		!strings.Contains(watch.String(), "Selection · "+record.id()) ||
+		!strings.Contains(watch.String(), "Outcome · "+record.id()+" · Codex delivery unknown.") ||
+		strings.Contains(watch.String(), "Host confirmation") || strings.Contains(watch.String(), "Completion") {
+		t.Fatalf("watch treated the unacknowledged turn as confirmed: %s (%v)", &watch, err)
 	}
 }

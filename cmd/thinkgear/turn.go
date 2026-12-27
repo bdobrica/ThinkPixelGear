@@ -85,6 +85,7 @@ type liveTurn struct {
 type turnOptions struct {
 	private       bool
 	onMessage     func(string)
+	onStarted     func(string)
 	approvedNote  string
 	usageBaseline *int64
 	measure       bool
@@ -117,6 +118,9 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 	queued, err := turn.waitForStart(requestID, interrupt)
 	if err != nil {
 		return hostTurn{}, fmt.Errorf("Codex delivery unknown: %w", err)
+	}
+	if turn.measure && opts.onStarted != nil {
+		opts.onStarted(turn.id)
 	}
 	status, err := turn.waitForCompletion(queued, in, interrupt)
 	result := hostTurn{

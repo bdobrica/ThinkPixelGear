@@ -44,6 +44,11 @@ while IFS= read -r line; do
         *'"method":"initialize"'*) printf '%s\n' '{"id":1,"result":{}}';;
         *'"method":"model/list"'*) printf '%s\n' '{"id":2,"result":{"data":` + string(catalog) + `}}';;
         *'"method":"thread/start"'*) printf '%s\n' '{"id":3,"result":{"thread":{"id":"fixture-thread","modelProvider":"openai","status":{"type":"idle"}}}}';;
+        *'"method":"thread/read"'*)
+            id=${line#*\"id\":}
+            id=${id%%,*}
+            printf '{"id":%s,"error":{"code":-32601}}\n' "$id"
+            ;;
     esac
 done
 `
@@ -79,7 +84,9 @@ done
 		"Held locally. " + sensitiveHold:                                                   1,
 		"Held locally. " + privateHold:                                                     4,
 		"Prompt passed local checks.":                                                      6,
-		"Held locally. strict mode requires settings readback, which is unavailable.":      10,
+		"Held locally. Codex does not support thread/read for settings readback.":          10,
+		"Configured · unknown":                                                             4,
+		"Observed · unknown":                                                               4,
 		"Recommendation · low slot · gpt-6-luna · low effort (scope · one_known_edit)":     1,
 		"Recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":       1,
 		"Decision t3 · low slot · gpt-6-luna · low effort (followup · known_fix)":          2,
@@ -120,8 +127,8 @@ done
 		methods = append(methods, request.Method)
 	}
 	if !slices.Equal(methods, []string{"initialize", "initialized", "model/list",
-		"initialize", "initialized", "model/list", "thread/start",
-		"initialize", "initialized", "model/list", "thread/start"}) {
+		"initialize", "initialized", "model/list", "thread/start", "thread/read", "thread/read", "thread/read", "thread/read", "thread/read",
+		"initialize", "initialized", "model/list", "thread/start", "thread/read"}) {
 		t.Fatalf("unexpected App Server requests: %v", methods)
 	}
 }

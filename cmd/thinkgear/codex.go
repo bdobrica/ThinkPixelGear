@@ -96,6 +96,21 @@ type appServer struct {
 	close  func()
 }
 
+type rpcError struct {
+	method      string
+	code        int
+	unavailable bool
+}
+
+func (e *rpcError) Error() string {
+	return fmt.Sprintf("%s: App Server RPC error %d", e.method, e.code)
+}
+
+func methodUnavailable(err error) bool {
+	var rpc *rpcError
+	return errors.As(err, &rpc) && rpc.unavailable
+}
+
 func newAppServer(from io.Reader, to io.Writer) *appServer {
 	server := &appServer{input: json.NewEncoder(to), output: bufio.NewScanner(from)}
 	server.output.Buffer(make([]byte, 4096), 4<<20)
@@ -170,7 +185,8 @@ func (s *appServer) call(method string, params, result any) error {
 			Method string          `json:"method"`
 			Result json.RawMessage `json:"result"`
 			Error  *struct {
-				Code int `json:"code"`
+				Code    int    `json:"code"`
+				Message string `json:"message"`
 			} `json:"error"`
 		}
 		if err := json.Unmarshal(s.output.Bytes(), &reply); err != nil {
@@ -186,7 +202,11 @@ func (s *appServer) call(method string, params, result any) error {
 			return fmt.Errorf("%s: unexpected App Server response ID", method)
 		}
 		if reply.Error != nil {
-			return fmt.Errorf("%s: App Server RPC error %d", method, reply.Error.Code)
+			code := reply.Error.Code
+			// Codex also reports unknown methods as an invalid request.
+			unavailable := code == -32601 || code == -32600 &&
+				strings.HasPrefix(reply.Error.Message, "Invalid request: unknown variant `"+method+"`,")
+			return &rpcError{method: method, code: code, unavailable: unavailable}
 		}
 		if len(reply.Result) == 0 || string(reply.Result) == "null" || json.Unmarshal(reply.Result, result) != nil {
 			return fmt.Errorf("%s: invalid App Server result", method)

@@ -20,7 +20,9 @@ Type a prompt to see its decision ID, recommended slot, model, effort and decisi
 
 To try the follow-up rule, enter “The cause is known. The config loader overrides the flag.” followed by “Keep going.” Then enter “Investigate why the flag is ignored. The cause is still unknown.” and repeat “Keep going.” The bundled rubrics recommend low effort for the known fix and high effort for the open investigation.
 
-The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. The preview keeps every prompt local. The default strict mode requires settings readback. Run `thinkgear codex --single-request` to preview how the requested model and effort would travel with the original input in one request. That mode has no separate pre-submit acknowledgment.
+The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. In the default strict mode, ThinkPixelGear reads the thread settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Enter `/why` for the requested and confirmed settings. The preview keeps every prompt local, so observed execution stays unknown.
+
+Run `thinkgear codex --single-request` to preview how the requested model and effort would travel with the original input in one request. That mode has no separate pre-submit acknowledgment.
 
 The preview still holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.
 

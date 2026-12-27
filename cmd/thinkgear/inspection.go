@@ -72,7 +72,7 @@ func (d routeDecision) explain() string {
 		}
 		fmt.Fprintf(&out, "\n  %s · %s · weight %g · C=%g R=%g", step.id, step.choice, step.weight, step.scores[0], step.scores[1])
 	}
-	fmt.Fprintf(&out, "\n  C=%g / %g = %.6g · R=%g / %g = %.6g", d.totals[0], d.weight, d.scores[0], d.totals[1], d.weight, d.scores[1])
+	fmt.Fprintf(&out, "\n  C=%.6g / %g = %.6g · R=%.6g / %g = %.6g", d.totals[0], d.weight, d.scores[0], d.totals[1], d.weight, d.scores[1])
 	fmt.Fprintf(&out, "\n  %s", cutSummary(d.cuts))
 	if d.effortCount > 0 {
 		fmt.Fprintf(&out, "\n  Effort ladder index %d (zero-based, %d levels)", d.effortIndex, d.effortCount)
@@ -81,6 +81,12 @@ func (d routeDecision) explain() string {
 	}
 	if d.dispatch != "" {
 		fmt.Fprintf(&out, "\n  %s", d.dispatch)
+		if d.configured.model == "" {
+			fmt.Fprint(&out, "\n  Configured · unknown")
+		} else {
+			fmt.Fprintf(&out, "\n  Configured · %s · %s effort", d.configured.model, d.configured.effort)
+		}
+		fmt.Fprint(&out, "\n  Observed · unknown")
 	}
 	return out.String()
 }

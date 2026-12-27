@@ -105,14 +105,16 @@ type ruleResult struct {
 type routeDecision struct {
 	id int
 	routeChoice
-	path        [2]ruleResult
-	cuts        [2]float64
-	totals      [2]float64
-	weight      float64
-	scores      [2]float64
-	effortIndex int
-	effortCount int
-	dispatch    string
+	path            [2]ruleResult
+	cuts            [2]float64
+	totals          [2]float64
+	weight          float64
+	scores          [2]float64
+	effortIndex     int
+	effortCount     int
+	dispatch        string
+	configured      modelSettings
+	settingsChanged bool
 }
 
 const followupCondition = "same task with a prior prompt"

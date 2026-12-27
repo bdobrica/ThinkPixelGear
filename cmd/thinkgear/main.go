@@ -133,7 +133,7 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		if err != nil {
 			return err
 		}
-		server, err := openAppServer(context.Background(), false)
+		server, err := openAppServer(context.Background(), !session.singleRequest)
 		if err != nil {
 			return err
 		}

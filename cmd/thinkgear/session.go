@@ -15,22 +15,23 @@ const (
 )
 
 type promptSession struct {
-	disclosure       disclosureCheck
-	checkoutHold     string
-	privateRequested bool
-	sensitiveOnce    bool
-	sensitivePinned  bool
-	setupOrdinary    func() error
-	rubrics          localRubrics
-	bindings         ordinaryBindings
-	task             taskState
-	lastDecision     routeDecision
-	nextDecisionID   int
-	cwd              string
-	singleRequest    bool
-	server           *appServer
-	thread           codexThread
-	threadStartErr   error
+	disclosure                disclosureCheck
+	checkoutHold              string
+	privateRequested          bool
+	sensitiveOnce             bool
+	sensitivePinned           bool
+	setupOrdinary             func() error
+	rubrics                   localRubrics
+	bindings                  ordinaryBindings
+	task                      taskState
+	lastDecision              routeDecision
+	nextDecisionID            int
+	cwd                       string
+	singleRequest             bool
+	server                    *appServer
+	thread                    codexThread
+	threadStartErr            error
+	settingsUpdateUnavailable bool
 }
 
 func (s *promptSession) holdReason() string {
@@ -179,7 +180,7 @@ func (s *promptSession) previewPrompt(input string) (string, error) {
 	s.lastDecision, s.task = s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
 	s.nextDecisionID++
 	s.lastDecision.id = s.nextDecisionID
-	s.lastDecision.dispatch = s.previewDispatch(input, s.lastDecision)
+	s.lastDecision.dispatch = s.previewDispatch(input, &s.lastDecision)
 	return fmt.Sprintf("Prompt passed local checks. Recommendation · %s · t%d", s.lastDecision.String(), s.lastDecision.id) +
 		"\n" + s.lastDecision.dispatch + "\nCodex submission is unavailable in the preview.", nil
 }
@@ -198,4 +199,5 @@ func (s *promptSession) closeOrdinary() {
 		s.server = nil
 	}
 	s.thread, s.threadStartErr = codexThread{}, nil
+	s.settingsUpdateUnavailable = false
 }

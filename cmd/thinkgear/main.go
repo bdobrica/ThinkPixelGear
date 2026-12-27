@@ -18,11 +18,13 @@ func main() {
 
 func run(args []string, out, errOut io.Writer) int {
 	const usage = `Usage: thinkgear [--config FILE] codex
+       thinkgear codex --catalog
        thinkgear [--config FILE] config init|path
 
-codex       List the installed Codex App Server's models and reasoning efforts.
-config init Create the default user policy if it is absent.
-config path Print the user policy path.
+codex           Check model and effort bindings for the three ordinary slots.
+codex --catalog List the installed Codex App Server's models and efforts.
+config init     Create the default user policy if it is absent.
+config path     Print the user policy path.
 `
 	var explicitPath string
 	if len(args) > 0 && args[0] == "--config" {
@@ -47,40 +49,58 @@ config path Print the user policy path.
 		command = "config init"
 	case slices.Equal(args, []string{"codex"}):
 		command = "codex"
+	case slices.Equal(args, []string{"codex", "--catalog"}) && explicitPath == "":
+		command = "codex --catalog"
 	default:
 		fmt.Fprint(errOut, usage)
 		return 2
 	}
 
-	path, err := configPath(explicitPath)
-	if err == nil && command != "config path" {
-		_, err = initializePolicy(path)
-	}
-	if err == nil {
-		if command == "codex" {
-			err = listCodex(out)
-		} else {
-			_, err = fmt.Fprintln(out, path)
-		}
-	}
-	if err != nil {
+	if err := runCommand(command, explicitPath, os.Stdin, out, errOut); err != nil {
 		fmt.Fprintf(errOut, "thinkgear %s: %v\n", command, err)
 		return 1
 	}
 	return 0
 }
 
-func listCodex(out io.Writer) error {
+func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writer) error {
+	if command == "codex --catalog" {
+		models, err := loadCodexCatalog()
+		if err != nil {
+			return err
+		}
+		return printCatalog(out, models)
+	}
+	path, err := configPath(explicitPath)
+	if err != nil {
+		return err
+	}
+	if command == "config path" {
+		_, err := fmt.Fprintln(out, path)
+		return err
+	}
+	p, err := initializePolicy(path)
+	if err != nil {
+		return err
+	}
+	if command == "config init" {
+		_, err := fmt.Fprintln(out, path)
+		return err
+	}
+	models, err := loadCodexCatalog()
+	if err != nil {
+		return err
+	}
+	return configureOrdinarySlots(path, p, models, in, out, prompts)
+}
+
+func loadCodexCatalog() ([]catalogModel, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	models, err := codexCatalog(ctx)
-	if err != nil {
-		return err
-	}
-	return printCatalog(out, models)
+	return codexCatalog(ctx)
 }
 
 func printCatalog(out io.Writer, models []catalogModel) error {

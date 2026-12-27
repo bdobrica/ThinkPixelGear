@@ -44,7 +44,7 @@ Inspect the installed build with `codex app-server generate-json-schema --experi
 
 ## Model settings
 
-Use a trusted user config outside the repository. A repository may supply evidence but cannot enable networking, change endpoints or bind a model. The first two TOML blocks together describe the bundled policy. Use [Jev](#decision-services) with those two metrics directly. Add [sensitive](#sensitive-work) and [privacy](#privacy-mode) independently. Use [catalog IDs](https://learn.chatgpt.com/docs/models) appropriate to the release. The IDs below were advertised by Codex CLI 0.180.0, which also listed `gpt-6.3-astra`; GEAR-002 remaps any missing ID at startup. A user can reuse a model across ordinary slots. OpenCode has separate provider and variant bindings.
+Use a trusted user config outside the repository. A repository may supply evidence but cannot enable networking, change endpoints or bind a model. The first two TOML blocks together describe the bundled policy. Use [Jev](#decision-services) with those two metrics directly. Add [sensitive](#sensitive-work) and [privacy](#privacy-mode) independently. Use [catalog IDs](https://learn.chatgpt.com/docs/models) appropriate to the release. Codex CLI 0.180.0 advertised the IDs below and `gpt-6.3-astra`. At startup, choose a replacement for any unavailable ordinary model or effort. ThinkPixelGear saves the choices together once all three slots resolve. A user can reuse a model across ordinary slots. OpenCode has separate provider and variant bindings.
 
 ```toml
 schema_version = 1

@@ -4,9 +4,9 @@
 
 Give your coding agent a task. ThinkPixelGear picks a model and reasoning level before each turn and shows which rules led to that choice. Inspect the full decision tree, watch decisions as you work or check whether the agent confirmed the requested model.
 
-ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. The catalog check below works today. The [first interactive Codex session](TODO.md#first-codex-session) and [installer and inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
+ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots and inspect the catalog today. The [first interactive Codex session](TODO.md#first-codex-session) and [installer and inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
 
-## Check the Codex catalog
+## Set up the Codex slots
 
 With Go 1.24 or newer and `codex` on your PATH, run this from a ThinkPixelGear checkout.
 
@@ -14,7 +14,9 @@ With Go 1.24 or newer and `codex` on your PATH, run this from a ThinkPixelGear c
 go run ./cmd/thinkgear codex
 ```
 
-`thinkgear codex` lists the models advertised by the installed Codex App Server, with each model's supported and default reasoning efforts. It exits after reading the catalog, before creating a thread or submitting a turn.
+`thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices and prints the bindings. Setup ends before creating a thread or submitting a turn.
+
+Run `go run ./cmd/thinkgear codex --catalog` to see every advertised model and its supported and default reasoning efforts.
 
 The first launch creates the user policy from the bundled defaults. Use `thinkgear config init` to do that offline, or `thinkgear config path` to print its location. Both accept an override such as `thinkgear --config /path/to/thinkgear.toml config init`. Initialization preserves an existing policy.
 

@@ -30,6 +30,7 @@ type ordinaryBindings struct {
 }
 
 type policy struct {
+	source        []byte
 	SchemaVersion int `toml:"schema_version"`
 	Router        struct {
 		Metrics []string `toml:"metrics"`
@@ -151,6 +152,7 @@ func decodePolicy(data []byte) (policy, error) {
 			}
 		}
 	}
+	p.source = data
 	return p, nil
 }
 
@@ -166,14 +168,14 @@ func validateBinding(binding modelBinding) error {
 			return errors.New("reasoning_levels must contain unique, nonempty effort names")
 		}
 	}
-	if (len(binding.ReasoningLevels) > 0 || binding.DefaultReasoning != "") && !validBindingValue(binding.DefaultReasoning) {
-		return errors.New("default_reasoning must be a nonempty effort name")
+	if binding.DefaultReasoning != "" && !validBindingValue(binding.DefaultReasoning) {
+		return errors.New("default_reasoning must be an effort name")
 	}
 	return nil
 }
 
 func validBindingValue(value string) bool {
 	return value != "" && strings.IndexFunc(value, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.IsSpace(r)
+		return !unicode.IsGraphic(r) || unicode.IsSpace(r)
 	}) < 0
 }

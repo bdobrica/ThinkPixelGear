@@ -62,7 +62,18 @@ type jevAnswer struct {
 	Confidence    *float64            `json:"confidence"`
 }
 
-func newJevEvaluation(ctx context.Context, p policy, path string, disclosure disclosureCheck, out io.Writer, client *http.Client) *classifierEvaluation {
+func jevDestination() (string, decisionCredential) {
+	switch strings.TrimSpace(os.Getenv(jevBaseURLEnv)) {
+	case "":
+		return jevEndpoint, decisionCredential{"jev", "Direct Jev (TypeSafe)", jevCredential}
+	case hostedJevOrigin, hostedJevOrigin + "/", hostedJevURL:
+		return hostedJevURL, decisionCredential{"jev-hosted", "Hosted Jev", hostedJevKey}
+	default:
+		return "", decisionCredential{}
+	}
+}
+
+func newJevEvaluation(ctx context.Context, p policy, path string, disclosure disclosureCheck, out io.Writer, client *http.Client, store string) *classifierEvaluation {
 	jev := &classifierEvaluation{provider: "jev", ctx: ctx, client: client, preview: out, fields: p.Sharing.Jev.RemoteFields}
 	switch {
 	case !disclosure.allowsDecisionPolicy(path, p.source):
@@ -70,16 +81,18 @@ func newJevEvaluation(ctx context.Context, p policy, path string, disclosure dis
 	case len(jev.fields) == 0:
 		jev.blocked = "no fields approved for Jev"
 	default:
-		switch strings.TrimSpace(os.Getenv(jevBaseURLEnv)) {
-		case "":
-			jev.endpoint, jev.key = jevEndpoint, os.Getenv(jevCredential)
-		case hostedJevOrigin, hostedJevOrigin + "/", hostedJevURL:
-			jev.endpoint, jev.key = hostedJevURL, os.Getenv(hostedJevKey)
-		default:
+		endpoint, credential := jevDestination()
+		if endpoint == "" {
 			jev.blocked = "unsupported JEV_BASE_URL"
+			break
 		}
-		if jev.blocked == "" && strings.TrimSpace(jev.key) == "" {
+		jev.endpoint = endpoint
+		jev.key, _ = credential.load(ctx, store)
+		if jev.key == "" {
 			jev.blocked = "Jev credential unavailable"
+			if ctx.Err() != nil {
+				jev.blocked = jev.contextReason()
+			}
 		}
 	}
 	return jev

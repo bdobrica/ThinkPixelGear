@@ -126,9 +126,11 @@ Run `thinkgear uninstall opencode` and reload OpenCode to remove the plugin. You
 
 ## Add Jev
 
-Jev can score eligible rules with complexity and reasoning alone. For direct TypeSafe access, obtain a key from the [TypeSafe console](https://console.typesafe.ai) and provide `TYPESAFE_API_KEY` in the launcher's environment.
+Jev can score eligible rules with complexity and reasoning alone. On Linux with `secret-tool` and an available Secret Service, run `thinkgear auth set jev` to save or replace a key with masked entry. With `JEV_BASE_URL` unset, this uses the direct TypeSafe entry. Obtain that key from the [TypeSafe console](https://console.typesafe.ai).
 
-For the independent hosted gateway, provide its key as `JEV_API_KEY` and set `JEV_BASE_URL=https://jevtypesafeai.com/api/v1/decide`. The origin `https://jevtypesafeai.com` also selects that endpoint. Supply these variables through your usual secret environment setup before launching ThinkPixelGear. [Hosted Jev access](https://jevtypesafeai.com/get-jev)
+For the independent hosted gateway, set `JEV_BASE_URL=https://jevtypesafeai.com/api/v1/decide` before storing the gateway key and when running ThinkPixelGear. The origin `https://jevtypesafeai.com` also selects the hosted endpoint. Each endpoint has a separate stored entry. [Hosted Jev access](https://jevtypesafeai.com/get-jev)
+
+Use your usual secret environment setup if the store is unavailable. Set `TYPESAFE_API_KEY` for direct access or `JEV_API_KEY` for hosted access. The selected environment key takes precedence. Run `thinkgear auth status` to see the endpoint, credential source and approved fields. Run `thinkgear auth remove jev` to clear the stored entry for the selected endpoint. Clear any environment override separately.
 
 To approve the three fields used by scope and follow-up, edit the trusted config shown by `thinkgear config path`. Keep that file outside the checkout. Set `decision_provider` in the existing `[router]` table and add a separate `[sharing.jev]` table.
 
@@ -144,7 +146,7 @@ Run `thinkgear config validate`, then open `thinkgear codex` and ask an ordinary
 
 All Jev batches for a turn share `router.decision_timeout_ms` (1000 ms by default). Adjust it in the existing `[router]` table if the gateway needs more time. If a key or field is unavailable, the request fails, or an answer is missing, invalid or below 0.5 confidence, the affected rules score locally. The launcher prints each fallback reason once before submission and shows it on the affected rules in `/why`. A coding provider rejection ends the attempt without resubmitting the prompt.
 
-Keep credentials out of TOML and command arguments. The [Jev checklist](TODO.md#connect-jev) tracks its credential-store and activation commands.
+Keep credentials out of TOML and command arguments. Field approval is separate from saving a key.
 
 ## Add OpenAI Decisions
 

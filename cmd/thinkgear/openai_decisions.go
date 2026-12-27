@@ -82,7 +82,7 @@ func newOpenAIEvaluation(ctx context.Context, p policy, path string, disclosure 
 	case len(e.fields) == 0:
 		e.blocked = "no fields approved for OpenAI Decisions"
 	default:
-		e.key, _ = loadOpenAICredential(ctx, openAIStore)
+		e.key, _ = loadOpenAICredential(ctx, decisionStore)
 		if e.key == "" {
 			e.blocked = "OpenAI Decisions credential unavailable"
 			if ctx.Err() != nil {

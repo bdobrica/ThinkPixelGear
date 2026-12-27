@@ -531,7 +531,7 @@ func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writ
 	if current.Router.DecisionProvider == "openai" {
 		evaluator = newOpenAIEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.classifierClient)
 	} else {
-		evaluator = newJevEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.classifierClient)
+		evaluator = newJevEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.classifierClient, decisionStore)
 	}
 	decision, next := current.rubrics.evaluateWithClassifier(input, repo, prior, s.bindings, evaluator)
 	return decision, next, evaluator.err

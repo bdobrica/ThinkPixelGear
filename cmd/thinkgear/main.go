@@ -39,7 +39,7 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear install|uninstall codex|opencode
        thinkgear [--config FILE] decisions use openai|local
        thinkgear [--config FILE] auth status
-       thinkgear auth set openai | auth remove openai
+       thinkgear auth set|remove jev|openai
        thinkgear [--config FILE] doctor
        thinkgear doctor opencode
        thinkgear [--config FILE] config init|path|validate
@@ -59,7 +59,7 @@ uninstall codex Remove ThinkPixelGear's Codex hook registration.
 install opencode   Install the bundled OpenCode V2 plugin.
 uninstall opencode Remove the bundled OpenCode V2 plugin.
 decisions use   Choose OpenAI Decisions or local scoring.
-auth            Manage the OpenAI Decisions credential.
+auth            Manage Jev and OpenAI Decisions credentials.
 doctor          Report OpenCode compatibility and verify the offline private profile.
 doctor opencode Report the observed OpenCode hook and model catalog.
 config init     Create the default user policy if it is absent.
@@ -106,7 +106,7 @@ config validate Check the user policy offline.
 		command = strings.Join(args, " ")
 	case slices.Equal(args, []string{"auth", "status"}):
 		command = "auth status"
-	case explicitPath == "" && len(args) == 3 && args[0] == "auth" && args[2] == "openai" &&
+	case explicitPath == "" && len(args) == 3 && args[0] == "auth" && (args[2] == "openai" || args[2] == "jev") &&
 		(args[1] == "set" || args[1] == "remove"):
 		command = strings.Join(args, " ")
 	case len(args) == 3 && args[0] == "decisions" && args[1] == "use" && (args[2] == "local" || args[2] == "openai"):
@@ -170,18 +170,18 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		}
 		return printCatalog(out, models)
 	}
-	if command == "auth set openai" || command == "auth remove openai" {
-		return manageOpenAICredential(command, in, out, openAIStore)
+	if strings.HasPrefix(command, "auth set ") || strings.HasPrefix(command, "auth remove ") {
+		return manageDecisionCredential(command, in, out, decisionStore)
 	}
 	path, err := configPath(explicitPath)
 	if err != nil {
 		return err
 	}
 	if command == "auth status" {
-		return printDecisionAuthStatus(path, out, openAIStore)
+		return printDecisionAuthStatus(path, out, decisionStore)
 	}
 	if provider, ok := strings.CutPrefix(command, "decisions use "); ok {
-		return useDecisions(path, provider, in, out, openAIStore)
+		return useDecisions(path, provider, in, out, decisionStore)
 	}
 	if command == "config path" {
 		_, err := fmt.Fprintln(out, path)

@@ -144,7 +144,7 @@ func TestOpenAIDecisionCredentialSources(t *testing.T) {
 	if key, _ := loadOpenAICredential(t.Context(), missing); key != "" {
 		t.Fatal("implicitly borrowed coding or Jev credentials")
 	}
-	if err := manageOpenAICredential("auth set openai", strings.NewReader(openAISyntheticKey), io.Discard, missing); err == nil ||
+	if err := manageDecisionCredential("auth set openai", strings.NewReader(openAISyntheticKey), io.Discard, missing); err == nil ||
 		!strings.Contains(err.Error(), openAICredential) {
 		t.Fatal("missing OS credential store did not explain the environment option")
 	}
@@ -176,11 +176,11 @@ esac
 		t.Fatal("environment did not take precedence")
 	}
 	var out bytes.Buffer
-	if err := manageOpenAICredential("auth set openai", strings.NewReader(openAISyntheticKey), &out, store); err == nil ||
+	if err := manageDecisionCredential("auth set openai", strings.NewReader(openAISyntheticKey), &out, store); err == nil ||
 		!strings.Contains(err.Error(), "requires a terminal") {
 		t.Fatal("credential entry accepted piped input")
 	}
-	if err := manageOpenAICredential("auth remove openai", nil, &out, store); err != nil {
+	if err := manageDecisionCredential("auth remove openai", nil, &out, store); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "environment override is still set") || strings.Contains(out.String(), openAISyntheticKey) {

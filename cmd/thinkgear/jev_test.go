@@ -227,7 +227,7 @@ func TestJevRequiresOptInOutsideCheckout(t *testing.T) {
 				t.Fatal(err)
 			}
 			var preview bytes.Buffer
-			jev := newJevEvaluation(t.Context(), p, trial.path, check, &preview, nil)
+			jev := newJevEvaluation(t.Context(), p, trial.path, check, &preview, nil, filepath.Join(dir, "missing-secret-tool"))
 			d, _ := p.rubrics.evaluateWithClassifier("Fix a typo in cli.go.", repoFacts{}, taskState{}, p.Models.ordinaryBindings, jev)
 			if d.slot != "low" || !strings.Contains(d.path[0].classifierFallback, trial.fallback) || preview.Len() != 0 {
 				t.Fatal(d.explain())
@@ -262,14 +262,14 @@ func TestJevHostedEndpointUsesSeparateCredential(t *testing.T) {
 		{base: "http://jevtypesafeai.com", blocked: "unsupported JEV_BASE_URL"},
 	} {
 		t.Setenv(jevBaseURLEnv, trial.base)
-		jev := newJevEvaluation(t.Context(), p, path, check, io.Discard, nil)
+		jev := newJevEvaluation(t.Context(), p, path, check, io.Discard, nil, filepath.Join(dir, "missing-secret-tool"))
 		if jev.endpoint != trial.endpoint || jev.key != trial.key || jev.blocked != trial.blocked {
 			t.Fatalf("unexpected Jev endpoint or credential selection for %q", trial.base)
 		}
 	}
 	t.Setenv(jevBaseURLEnv, hostedJevURL)
 	t.Setenv(hostedJevKey, "")
-	jev := newJevEvaluation(t.Context(), p, path, check, io.Discard, nil)
+	jev := newJevEvaluation(t.Context(), p, path, check, io.Discard, nil, filepath.Join(dir, "missing-secret-tool"))
 	if jev.key != "" || jev.blocked != "Jev credential unavailable" {
 		t.Fatal("hosted endpoint accepted a direct credential")
 	}

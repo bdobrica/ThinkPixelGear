@@ -163,22 +163,31 @@ func (d disclosureCheck) outsideCheckout(names ...string) bool {
 
 // Build only fixed, coarse facts. No token, file name, path, user-authored
 // wording or assistant output from the task is copied into classifier state.
-func classifierState(field, text string, repo repoFacts, prior taskState, sameTask bool) any {
+func classifierState(field string, signals promptSignals, repo repoFacts, prior taskState, sameTask bool) any {
 	switch field {
 	case "prompt_summary":
-		facts := map[string]bool{
-			"requests_edit":          editText.MatchString(text),
-			"narrow_edit_cue":        narrowText.MatchString(text) || repo.readme && readmeText.MatchString(text) && replacementText.MatchString(text),
-			"specified_target":       targetText.MatchString(text) || (repo.plan || repo.todo) && planText.MatchString(text),
-			"requests_investigation": investigationText.MatchString(text),
-			"known_fix_cue":          knownText.MatchString(text),
-			"unresolved_cause_cue":   unresolvedText.MatchString(text),
-			"continuation_cue":       sameTask,
+		if signals.rawLower == "" {
+			return nil
 		}
-		for _, present := range facts {
-			if present {
-				return facts
-			}
+		return map[string]any{
+			"requests_edit":                   signals.requestsEdit,
+			"narrow_edit_cue":                 signals.narrowEditCue,
+			"specified_target":                signals.specifiedTarget,
+			"requests_investigation":          signals.requestsInvestigation,
+			"asks_question":                   signals.asksQuestion,
+			"expresses_uncertainty":           signals.expressesUncertainty,
+			"known_fix_cue":                   signals.knownFixCue,
+			"unresolved_cause_cue":            signals.unresolvedCauseCue,
+			"continuation_cue":                sameTask,
+			"multiple_objectives":             signals.multipleObjectives,
+			"requires_design":                 signals.requiresDesign,
+			"cross_component_change":          signals.crossComponentChange,
+			"backward_compatibility_required": signals.backwardCompatibilityReq,
+			"contains_diagnostics":            signals.containsDiagnostics,
+			"has_code_block":                  signals.hasCodeBlock,
+			"multiline":                       signals.multiline,
+			"target_count":                    signals.targetCountBucket,
+			"length_bucket":                   signals.lengthBucket,
 		}
 	case "repo_profile":
 		if !repo.profileMissing {
@@ -186,7 +195,7 @@ func classifierState(field, text string, repo repoFacts, prior taskState, sameTa
 		}
 	case "task_state":
 		resolution := "unknown"
-		if sameTask && prior.hasPriorTurn {
+		if prior.hasPriorTurn && (sameTask || !signals.newObjective) {
 			switch prior.resolution {
 			case knownFix:
 				resolution = "known fix"

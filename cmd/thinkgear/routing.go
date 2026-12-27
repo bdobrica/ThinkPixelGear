@@ -110,27 +110,163 @@ func (r routeChoice) String() string {
 const confirmedFixPattern = `^(?:the (?:cause|fix) is (?:known|confirmed)|(?:we|i) (?:found|confirmed|identified) the (?:cause|fix))\b`
 
 var (
-	investigationText = regexp.MustCompile(`\b(?:investigate|debug|diagnose|trace|find out why)\b|(?:^|[.!?]\s+)(?:why|what causes)\b`)
-	editText          = regexp.MustCompile(`\b(?:add|build|change|create|edit|fix|implement|remove|rename|replace|update)\b`)
-	narrowText        = regexp.MustCompile(`\b(?:typo|misspelling|spelling mistake)\b`)
-	replacementText   = regexp.MustCompile(`(?:["'\x60][^"'\x60]+["'\x60]|\b\d+(?:\.\d+)?)\s+(?:to|with)\s+(?:["'\x60][^"'\x60]+["'\x60]|(?:--[\w-]+\s+)?\d+\b)`)
-	readmeText        = regexp.MustCompile(`\b(?:readme(?:\.md)?|documented flag)\b`)
-	planText          = regexp.MustCompile(`\b(?:plan\.md|todo\.md|[a-z]+-\d{2,})\b`)
-	targetText        = regexp.MustCompile(`\b[\w-]+\.(?:go|md|toml|json|ya?ml|py|js|ts|rs|sh)\b|--[a-z][\w-]*|\b(?:so that|must|acceptance criteria)\b`)
-	continuationText  = regexp.MustCompile(`^(?:(?:please|now|then|also|and)\s+)*(?:continue|keep going|try again|fix it|do it|what next|follow up)\b|\b(?:that (?:flag|issue|error|bug|change|fix)|the (?:case|issue|cause|behavior|fix) (?:you|we) (?:found|identified)|still fail(?:s|ing)|same error)\b`)
-	knownText         = regexp.MustCompile(confirmedFixPattern + `|\bthe (?:case|fix) (?:you|we) (?:found|identified)\b`)
-	unresolvedText    = regexp.MustCompile(`\b(?:(?:cause|fix) is (?:still )?(?:unknown|unclear|unresolved)|still fail(?:s|ing)|same error)\b`)
+	fencedCodeBlock    = regexp.MustCompile("(?s)(?:```|~~~)[^\\n]*\\n.*?(?:```|~~~)")
+	inlineCodeSpan     = regexp.MustCompile("`[^`\n]+`")
+	quotedLiteralSpan  = regexp.MustCompile(`"[^"\n]{1,64}"|'[^'\n]{1,64}'`)
+	cliFlagToken       = regexp.MustCompile(`(?:^|[\s(\[,=])--[a-z0-9][\w-]*`)
+	investigationText  = regexp.MustCompile(`\b(?:investigate|debug|diagnose|trace|root cause|find out why)\b|(?:^|[.!?\n]\s*)(?:why|what causes)\b`)
+	questionText       = regexp.MustCompile(`(?:^|[.!?\n]\s*)(?:why|how (?:does|do|is|are|can|could|should|would)|what (?:causes|happens|makes|is causing|could cause|explains|about|if)|where (?:is|are|does|do)|when (?:does|do|is)|is (?:this|there|it) (?:a |possible|safe|expected|why|causing)|could (?:this|there|it) be|can you explain)\b|\bexplain (?:why|how)\b`)
+	politeEditQuestion = regexp.MustCompile(`^(?:can|could|would) you (?:please )?(?:add|change|create|edit|fix|implement|remove|rename|replace|update)\b`)
+	uncertaintyText    = regexp.MustCompile(`\b(?:not sure|unsure|unclear|no idea|don['’]t know|doesn['’]t make sense|weird|unexpectedly|intermittent(?:ly)?|flaky|sometimes fails?|randomly|race condition|deadlock|memory leak|hangs?|freezes?|silently (?:fails?|ignored|drops?))\b`)
+	diagnosticsText    = regexp.MustCompile(`(?m)\b(?:traceback \(most recent call last\)|goroutine \d+|exception in thread|stack trace|nil pointer dereference|segmentation fault|exit status [1-9]\d*)\b|\b(?:panic|runtimeerror|typeerror|referenceerror):|--- fail:|^\s*at\s+\S+.*:\d+|\bfile "[^"]+", line \d+`)
+	designText         = regexp.MustCompile(`\b(?:architect(?:ure|ural)?|redesign|design(?:ing)?|trade-?offs?|propose|migration (?:plan|strategy)|state machine|protocol|contract|data model|schema change|api design|public api|concurrency model|locking strategy|abstraction|rfc|adr)\b`)
+	crossComponentText = regexp.MustCompile(`\b(?:across (?:all |multiple |the )?(?:packages?|modules?|services?|components?|adapters?|layers?|files?|codebase|repo)|end[- ]to[- ]end|cross[- ](?:component|cutting|service|module|provider)|throughout the (?:codebase|repo|project)|both (?:the )?(?:[a-z]+\s+)?(?:client|frontend|cli|parser|backend|server|plugin|adapter|store|loader) and (?:the )?(?:[a-z]+\s+)?(?:server|backend|api|plugin|store|loader|ui|adapter|cli|client|frontend)|every (?:caller|adapter|handler|endpoint)|all (?:callers|adapters|handlers|endpoints))\b`)
+	compatText         = regexp.MustCompile(`\b(?:backwards?[- ]?compatib(?:le|ility)|non[- ]breaking|without breaking|preserve (?:existing|old|legacy) (?:behavior|format|schema|api|configs?|records?)|legacy (?:format|configs?|records?|clients?|support)|keep (?:existing|old) (?:behavior|format|schema|api|configs?)|compatib(?:le|ility) with (?:existing|older|previous|v\d+))\b`)
+	multiVerbClause    = regexp.MustCompile(`\b(?:and also|also|then|plus|as well as|while also|in addition(?: to)?|after that|separately|second(?:ly)?)\s+(?:add|apply|build|change|create|debug|design|diagnose|edit|explain|extract|fix|implement|investigate|look|migrate|refactor|redesign|remove|rename|replace|rewrite|split|trace|update)\b`)
+	substantiveVerb    = regexp.MustCompile(`\b(?:add|build|create|design|extract|implement|investigate|migrate|refactor|redesign|rewrite|split)\b`)
+	listItemLine       = regexp.MustCompile(`(?m)^\s*(?:[-*]|\d+[.)])\s+\S`)
+	distinctFileToken  = regexp.MustCompile(`\b[\w./-]+\.(?:go|md|toml|json|ya?ml|py|js|jsx|ts|tsx|rs|sh|java|c|cpp|h|sql)\b`)
+	editText           = regexp.MustCompile(`\b(?:add|apply|build|change|create|edit|extract|fix|implement|migrate|refactor|redesign|remove|rename|replace|rewrite|split|update)\b`)
+	narrowText         = regexp.MustCompile(`\b(?:typo|misspelling|spelling mistake)\b`)
+	replacementText    = regexp.MustCompile(`(?:["'\x60][^"'\x60]+["'\x60]|\b\d+(?:\.\d+)?)\s+(?:to|with)\s+(?:["'\x60][^"'\x60]+["'\x60]|(?:--[\w-]+\s+)?\d+\b)`)
+	readmeText         = regexp.MustCompile(`\b(?:readme(?:\.md)?|documented flag)\b`)
+	planText           = regexp.MustCompile(`\b(?:plan\.md|todo\.md|[a-z]+-\d{2,})\b`)
+	targetText         = regexp.MustCompile(`\b[\w-]+\.(?:go|md|toml|json|ya?ml|py|js|ts|rs|sh)\b|--[a-z][\w-]*|\b(?:so that|must|acceptance criteria)\b`)
+	continuationText   = regexp.MustCompile(`^(?:(?:please|now|then|also|and|next|ok(?:ay)?,?|thanks,?)\s+)*(?:continue|keep going|go ahead|proceed|try again|fix it|do it|what next|follow up|what about|how about|what if|check|try|handle|update|apply|verify)\b|\b(?:that (?:flag|issue|error|bug|change|fix|case|edge case|path|behavior|timeout|crash|failure|lock|config)|the (?:case|issue|cause|behavior|fix) (?:you|we) (?:found|identified)|still fail(?:s|ing)|same error|not quite|as well|too[.!?]?$)\b`)
+	knownText          = regexp.MustCompile(confirmedFixPattern + `|\bthe (?:case|fix) (?:you|we) (?:found|identified)\b`)
+	unresolvedText     = regexp.MustCompile(`\b(?:(?:cause|fix) is (?:still )?(?:unknown|unclear|unresolved)|still fail(?:s|ing)|same error)\b`)
+	newObjectiveCue    = regexp.MustCompile(`^(?:(?:now )?(?:switch to|moving on to|separate(?:ly)?|unrelated|new task)|(?:add|build|create|implement) a new )\b`)
 )
 
-func scopeChoice(text string, repo repoFacts) string {
+type promptSignals struct {
+	rawLower                    string
+	prose                       string
+	requestsEdit                bool
+	narrowEditCue               bool
+	specifiedTarget             bool
+	requestsInvestigation       bool
+	asksQuestion                bool
+	expressesUncertainty        bool
+	knownFixCue                 bool
+	unresolvedCauseCue          bool
+	continuationCue             bool
+	multipleObjectives          bool
+	requiresDesign              bool
+	crossComponentChange        bool
+	backwardCompatibilityReq    bool
+	containsDiagnostics         bool
+	hasCodeBlock                bool
+	multiline                   bool
+	targetCountBucket           string
+	lengthBucket                string
+	newObjective                bool
+}
+
+func stripCodeAndFlags(text string) string {
+	prose := fencedCodeBlock.ReplaceAllString(text, " ")
+	prose = inlineCodeSpan.ReplaceAllString(prose, " ")
+	prose = quotedLiteralSpan.ReplaceAllString(prose, " ")
+	prose = cliFlagToken.ReplaceAllString(prose, " ")
+	return strings.TrimSpace(prose)
+}
+
+func distinctTargetCount(text string) int {
+	matches := distinctFileToken.FindAllString(text, -1)
+	if len(matches) == 0 {
+		return 0
+	}
+	seen := make(map[string]struct{}, len(matches))
+	for _, m := range matches {
+		seen[m] = struct{}{}
+	}
+	return len(seen)
+}
+
+func extractPromptSignals(prompt string, repo repoFacts, correction, progress bool) promptSignals {
+	raw := strings.TrimSpace(prompt)
+	rawLower := strings.ToLower(raw)
+	prose := stripCodeAndFlags(rawLower)
+
+	hasCodeBlock := fencedCodeBlock.MatchString(rawLower)
+	multiline := strings.Contains(raw, "\n")
+	containsDiagnostics := diagnosticsText.MatchString(rawLower)
+	requestsEdit := editText.MatchString(prose)
+	narrowCue := narrowText.MatchString(prose) || repo.readme && readmeText.MatchString(prose) && replacementText.MatchString(rawLower)
+	specifiedTarget := targetText.MatchString(rawLower) || (repo.plan || repo.todo) && planText.MatchString(rawLower)
+	requestsInvestigation := investigationText.MatchString(prose)
+	asksQuestion := !politeEditQuestion.MatchString(prose) && (questionText.MatchString(prose) || (!requestsEdit && strings.HasSuffix(prose, "?")))
+	expressesUncertainty := uncertaintyText.MatchString(prose)
+	knownFixCue := knownText.MatchString(prose)
+	unresolvedCauseCue := unresolvedText.MatchString(prose)
+	requiresDesign := designText.MatchString(prose)
+
+	fileCount := distinctTargetCount(rawLower)
+	targetCountBucket := "none"
+	if fileCount == 1 {
+		targetCountBucket = "single"
+	} else if fileCount > 1 {
+		targetCountBucket = "multiple"
+	}
+	crossComponentChange := crossComponentText.MatchString(prose) || fileCount >= 3
+	backwardCompat := compatText.MatchString(prose)
+
+	listItems := len(listItemLine.FindAllString(prose, -1))
+	multipleObjectives := multiVerbClause.MatchString(prose) ||
+		listItems >= 2 ||
+		(narrowCue && (requiresDesign || crossComponentChange || backwardCompat || containsDiagnostics || requestsInvestigation || substantiveVerb.MatchString(prose)))
+
+	newObjective := newObjectiveCue.MatchString(prose)
+	continuationCue := !newObjective && (continuationText.MatchString(prose) || correction || progress)
+
+	lengthBucket := "short"
 	switch {
-	case investigationText.MatchString(text):
+	case len(raw) > 600:
+		lengthBucket = "long"
+	case len(raw) >= 120:
+		lengthBucket = "medium"
+	}
+
+	return promptSignals{
+		rawLower:                 rawLower,
+		prose:                    prose,
+		requestsEdit:             requestsEdit,
+		narrowEditCue:            narrowCue,
+		specifiedTarget:          specifiedTarget,
+		requestsInvestigation:    requestsInvestigation,
+		asksQuestion:             asksQuestion,
+		expressesUncertainty:     expressesUncertainty,
+		knownFixCue:              knownFixCue,
+		unresolvedCauseCue:       unresolvedCauseCue,
+		continuationCue:          continuationCue,
+		multipleObjectives:       multipleObjectives,
+		requiresDesign:           requiresDesign,
+		crossComponentChange:     crossComponentChange,
+		backwardCompatibilityReq: backwardCompat,
+		containsDiagnostics:      containsDiagnostics,
+		hasCodeBlock:             hasCodeBlock,
+		multiline:                multiline,
+		targetCountBucket:        targetCountBucket,
+		lengthBucket:             lengthBucket,
+		newObjective:             newObjective,
+	}
+}
+
+func scopeChoice(signals promptSignals) string {
+	conflictingComplexity := signals.multipleObjectives || signals.requiresDesign ||
+		signals.crossComponentChange || signals.backwardCompatibilityReq ||
+		signals.containsDiagnostics || signals.expressesUncertainty
+	switch {
+	case signals.requestsInvestigation,
+		signals.expressesUncertainty,
+		signals.containsDiagnostics && !signals.knownFixCue,
+		signals.asksQuestion && (!signals.requestsEdit || conflictingComplexity),
+		signals.requiresDesign && (!signals.requestsEdit || signals.crossComponentChange || signals.backwardCompatibilityReq || signals.multipleObjectives):
 		return "open_investigation"
-	case !editText.MatchString(text):
+	case !signals.requestsEdit:
 		return "unclear"
-	case narrowText.MatchString(text), repo.readme && readmeText.MatchString(text) && replacementText.MatchString(text):
+	case signals.narrowEditCue && !conflictingComplexity:
 		return "one_known_edit"
-	case targetText.MatchString(text), (repo.plan || repo.todo) && planText.MatchString(text):
+	case signals.specifiedTarget || conflictingComplexity:
 		return "specified_implementation"
 	default:
 		return "unclear"
@@ -142,19 +278,20 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 }
 
 func (r localRubrics) evaluateWithClassifier(prompt string, repo repoFacts, prior taskState, models ordinaryBindings, evaluator *classifierEvaluation) (routeDecision, taskState) {
-	text := strings.ToLower(strings.TrimSpace(prompt))
-	scope := scopeChoice(text, repo)
-	correction, progress := correctionCue.MatchString(text), progressCue.MatchString(text)
-	sameTask := continuationText.MatchString(text) || correction || progress
+	prose := stripCodeAndFlags(strings.ToLower(strings.TrimSpace(prompt)))
+	correction, progress := correctionCue.MatchString(prose), progressCue.MatchString(prose)
+	signals := extractPromptSignals(prompt, repo, correction, progress)
+	scope := scopeChoice(signals)
+	sameTask := signals.continuationCue || (prior.hasPriorTurn && signals.containsDiagnostics && prior.resolution == openInvestigation)
 	next := taskState{hasPriorTurn: true}
 	adjustment := r.escalation.assess(prior, sameTask, correction, progress)
 	next.pressure = adjustment.Pressure
 	switch {
-	case scope == "open_investigation" || unresolvedText.MatchString(text):
+	case scope == "open_investigation" || signals.unresolvedCauseCue:
 		next.resolution = openInvestigation
-	case scope == "one_known_edit" || knownText.MatchString(text):
+	case scope == "one_known_edit" || signals.knownFixCue:
 		next.resolution = knownFix
-	case sameTask && prior.hasPriorTurn:
+	case prior.hasPriorTurn && (sameTask || (scope == "unclear" && !signals.newObjective)):
 		next.resolution = prior.resolution
 	}
 
@@ -176,7 +313,7 @@ func (r localRubrics) evaluateWithClassifier(prompt string, repo repoFacts, prio
 	state := make(map[string]any)
 	stateValue := func(field string) any {
 		if _, ok := state[field]; !ok {
-			state[field] = classifierState(field, text, repo, prior, sameTask)
+			state[field] = classifierState(field, signals, repo, prior, sameTask)
 		}
 		return state[field]
 	}

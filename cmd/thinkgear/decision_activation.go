@@ -43,8 +43,25 @@ func useDecisions(path, provider string, in io.Reader, out io.Writer, store stri
 	if err != nil {
 		return err
 	}
-	if provider == "openai" && !disclosure.outsideCheckout(path, target) {
-		return errors.New("OpenAI Decisions requires a trusted configuration outside the checkout")
+	var name, destination string
+	var credential decisionCredential
+	switch provider {
+	case "jev":
+		name = "Jev"
+		destination, credential = jevDestination()
+		if destination == "" {
+			return errors.New("unsupported JEV_BASE_URL")
+		}
+	case "openai":
+		name = "OpenAI Decisions"
+		destination = openAIDecisionsEndpoint + " · " + openAIDecisionsModel
+		credential = openAIDecisionCredential()
+	case "local":
+	default:
+		return errors.New("decision provider must be local, jev or openai")
+	}
+	if provider != "local" && !disclosure.outsideCheckout(path, target) {
+		return fmt.Errorf("%s requires a trusted configuration outside the checkout", name)
 	}
 	if provider == "local" && p.Router.DecisionProvider == "local" {
 		_, err := fmt.Fprintln(out, "Using local scoring.")
@@ -55,26 +72,26 @@ func useDecisions(path, provider string, in io.Reader, out io.Writer, store stri
 	if err != nil {
 		return err
 	}
-	if provider == "openai" {
+	if provider != "local" {
 		// Respect a deliberately smaller allowlist when reactivating.
-		fields := p.Sharing.OpenAI.RemoteFields
+		fields := p.Sharing.remoteFields(provider)
 		if fields == nil {
 			fields = decisionFields[:3]
-			updated, err = patchDecisionSetting(updated, []string{"sharing", "openai", "remote_fields"}, fields)
+			updated, err = patchDecisionSetting(updated, []string{"sharing", provider, "remote_fields"}, fields)
 			if err != nil {
 				return err
 			}
 		} else if len(fields) == 0 {
-			return errors.New("sharing.openai.remote_fields is empty. Configure the fields to propose and run activation again")
+			return fmt.Errorf("sharing.%s.remote_fields is empty. Configure the fields to propose and run activation again", provider)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		key, _ := loadOpenAICredential(ctx, store)
+		key, _ := credential.load(ctx, store)
 		cancel()
 		if key == "" {
-			return errors.New("OpenAI Decisions credential unavailable. Run thinkgear auth set openai or set " + openAICredential)
+			return fmt.Errorf("%s credential unavailable. Run thinkgear auth set %s or set %s", name, provider, credential.env)
 		}
-		if _, err := fmt.Fprintf(out, "OpenAI Decisions · %s · %s\nProposed fields · %s\nApprove sending these fields to OpenAI Decisions? [y/N] ",
-			openAIDecisionsEndpoint, openAIDecisionsModel, strings.Join(fields, ", ")); err != nil {
+		if _, err := fmt.Fprintf(out, "%s · %s\nProposed fields · %s\nApprove sending these fields to %s? [y/N] ",
+			name, destination, strings.Join(fields, ", "), name); err != nil {
 			return err
 		}
 		response := bufio.NewScanner(in)
@@ -107,8 +124,8 @@ func useDecisions(path, provider string, in io.Reader, out io.Writer, store stri
 	} else if err := replacePolicy(target, p.source, updated); err != nil {
 		return fmt.Errorf("save decision policy: %w", err)
 	}
-	if provider == "openai" {
-		_, err = fmt.Fprintln(out, "Using OpenAI Decisions for scoring.")
+	if provider != "local" {
+		_, err = fmt.Fprintf(out, "Using %s for scoring.\n", name)
 	} else {
 		_, err = fmt.Fprintln(out, "Using local scoring.")
 	}

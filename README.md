@@ -132,17 +132,9 @@ For the independent hosted gateway, set `JEV_BASE_URL=https://jevtypesafeai.com/
 
 Use your usual secret environment setup if the store is unavailable. Set `TYPESAFE_API_KEY` for direct access or `JEV_API_KEY` for hosted access. The selected environment key takes precedence. Run `thinkgear auth status` to see the endpoint, credential source and approved fields. Run `thinkgear auth remove jev` to clear the stored entry for the selected endpoint. Clear any environment override separately.
 
-To approve the three fields used by scope and follow-up, edit the trusted config shown by `thinkgear config path`. Keep that file outside the checkout. Set `decision_provider` in the existing `[router]` table and add a separate `[sharing.jev]` table.
+Run `thinkgear decisions use jev` and review the endpoint and proposed fields. By default it proposes `prompt_summary`, `repo_profile` and `task_state` for scope and follow-up. If your policy already has a Jev field list, the command proposes that list. Enter `y` to approve the fields in your user policy outside the checkout. Press Enter to cancel.
 
-```toml
-[router]
-decision_provider = "jev"
-
-[sharing.jev]
-remote_fields = ["prompt_summary", "repo_profile", "task_state"]
-```
-
-Run `thinkgear config validate`, then open `thinkgear codex` and ask an ordinary coding question and a same-task follow-up. Before each Jev request, the launcher shows the destination, rule IDs and outgoing state. The state contains coarse local facts about the request, checkout and task. `/why` reports each accepted distribution, its weighted contribution and the time spent waiting for Jev. Set `decision_provider = "local"` to stop classifier calls on the next prompt.
+Open `thinkgear codex` and ask an ordinary coding question and a same-task follow-up. Before each Jev request, the launcher shows the destination, rule IDs and outgoing state. The state contains coarse local facts about the request, checkout and task. `/why` reports each accepted distribution, its weighted contribution and the time spent waiting for Jev. Run `thinkgear decisions use local` to use local scoring in your next session.
 
 All Jev batches for a turn share `router.decision_timeout_ms` (1000 ms by default). Adjust it in the existing `[router]` table if the gateway needs more time. If a key or field is unavailable, the request fails, or an answer is missing, invalid or below 0.5 confidence, the affected rules score locally. The launcher prints each fallback reason once before submission and shows it on the affected rules in `/why`. A coding provider rejection ends the attempt without resubmitting the prompt.
 

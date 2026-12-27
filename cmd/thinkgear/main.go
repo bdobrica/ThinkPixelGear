@@ -37,7 +37,7 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear watch
        thinkgear history clear
        thinkgear install|uninstall codex|opencode
-       thinkgear [--config FILE] decisions use openai|local
+       thinkgear [--config FILE] decisions use jev|openai|local
        thinkgear [--config FILE] auth status
        thinkgear auth set|remove jev|openai
        thinkgear [--config FILE] doctor
@@ -58,7 +58,7 @@ install codex   Register the recommendation-only Codex hook for review.
 uninstall codex Remove ThinkPixelGear's Codex hook registration.
 install opencode   Install the bundled OpenCode V2 plugin.
 uninstall opencode Remove the bundled OpenCode V2 plugin.
-decisions use   Choose OpenAI Decisions or local scoring.
+decisions use   Choose Jev, OpenAI Decisions or local scoring.
 auth            Manage Jev and OpenAI Decisions credentials.
 doctor          Report OpenCode compatibility and verify the offline private profile.
 doctor opencode Report the observed OpenCode hook and model catalog.
@@ -109,7 +109,8 @@ config validate Check the user policy offline.
 	case explicitPath == "" && len(args) == 3 && args[0] == "auth" && (args[2] == "openai" || args[2] == "jev") &&
 		(args[1] == "set" || args[1] == "remove"):
 		command = strings.Join(args, " ")
-	case len(args) == 3 && args[0] == "decisions" && args[1] == "use" && (args[2] == "local" || args[2] == "openai"):
+	case len(args) == 3 && args[0] == "decisions" && args[1] == "use" &&
+		(args[2] == "local" || args[2] == "jev" || args[2] == "openai"):
 		command = strings.Join(args, " ")
 	case slices.Equal(args, []string{"doctor"}):
 		command = "doctor"

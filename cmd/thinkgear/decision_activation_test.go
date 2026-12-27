@@ -136,6 +136,86 @@ func TestDecisionsUseOpenAIFirstRunAndTOMLShapes(t *testing.T) {
 	}
 }
 
+func TestDecisionsUseJev(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	if err := os.MkdirAll(filepath.Join(project, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	const key = "synthetic-jev-activation-key"
+	t.Setenv(jevBaseURLEnv, "")
+	t.Setenv(jevCredential, key)
+	t.Setenv(hostedJevKey, "")
+	path := filepath.Join(root, "thinkgear.toml")
+	base := bytes.Replace(defaultPolicy, []byte(`decision_provider = "local"`), []byte(`decision_provider = "openai" # Keep this comment`), 1)
+	base = append(base, []byte("\n[sharing.openai]\nremote_fields = [\"specification_summary\"] # OpenAI only\n")...)
+	write := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	run := func(provider, reply string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := runCommand("decisions use "+provider, path, strings.NewReader(reply), &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), key) || bytes.Contains(read(), []byte(key)) {
+			t.Fatal("credential printed or written to policy")
+		}
+		return out.String()
+	}
+	write(base)
+	out := run("jev", "no\n")
+	if !bytes.Equal(read(), base) || !strings.Contains(out, "Activation canceled") ||
+		!strings.Contains(out, "Jev · "+jevEndpoint+"\nProposed fields · prompt_summary, repo_profile, task_state\n") {
+		t.Fatalf("declining altered the policy or showed an incorrect proposal: %s", out)
+	}
+	run("jev", "yes\n")
+	enabled := bytes.Replace(base, []byte(`decision_provider = "openai"`), []byte("decision_provider = 'jev'"), 1)
+	enabled = bytes.Replace(enabled, []byte("[sharing]\n"), []byte("[sharing]\njev.remote_fields = ['prompt_summary', 'repo_profile', 'task_state']\n"), 1)
+	if !bytes.Equal(read(), enabled) {
+		t.Fatal("Jev activation changed unrelated policy or failed to save its field list")
+	}
+	run("local", "")
+	disabled := bytes.Replace(enabled, []byte("decision_provider = 'jev'"), []byte("decision_provider = 'local'"), 1)
+	if !bytes.Equal(read(), disabled) {
+		t.Fatal("switching to local changed settings other than the evaluator")
+	}
+
+	t.Setenv(jevBaseURLEnv, hostedJevOrigin)
+	store := filepath.Join(root, "missing-secret-tool")
+	err := useDecisions(path, "jev", strings.NewReader("yes\n"), io.Discard, store)
+	if err == nil || !strings.Contains(err.Error(), hostedJevKey) || !bytes.Equal(read(), disabled) {
+		t.Fatal("hosted activation borrowed the direct credential or changed policy without its own")
+	}
+	t.Setenv(hostedJevKey, key)
+	narrow := bytes.Replace(disabled, []byte("['prompt_summary', 'repo_profile', 'task_state']"), []byte("['repo_profile'] # Custom Jev list"), 1)
+	write(narrow)
+	out = run("jev", "")
+	if !bytes.Equal(read(), narrow) || !strings.Contains(out, "Jev · "+hostedJevURL+"\nProposed fields · repo_profile\n") {
+		t.Fatalf("hosted activation skipped approval or expanded the custom list: %s", out)
+	}
+	run("jev", "yes\n")
+	if !bytes.Equal(read(), bytes.Replace(narrow, []byte("decision_provider = 'local'"), []byte("decision_provider = 'jev'"), 1)) {
+		t.Fatal("hosted activation changed the custom list or unrelated settings")
+	}
+	err = useDecisions(filepath.Join(project, "thinkgear.toml"), "jev", strings.NewReader("yes\n"), io.Discard, store)
+	if err == nil || !strings.Contains(err.Error(), "outside the checkout") {
+		t.Fatal("Jev activation accepted a policy path inside the checkout")
+	}
+}
+
 func TestOpenAIDecisionCredentialSources(t *testing.T) {
 	t.Setenv(openAIKeyEnv, "")
 	t.Setenv(agentOpenAIKey, "synthetic-agent-key")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -17,11 +18,12 @@ func main() {
 }
 
 func run(args []string, out, errOut io.Writer) int {
-	const usage = `Usage: thinkgear [--config FILE] codex
+	const usage = `Usage: thinkgear [--config FILE] codex [--private]
        thinkgear codex --catalog
        thinkgear [--config FILE] config init|path
 
-codex           Check model and effort bindings for the three ordinary slots.
+codex           Check ordinary slots and open a local prompt preview.
+codex --private Open the preview with ordinary submissions held.
 codex --catalog List the installed Codex App Server's models and efforts.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
@@ -49,6 +51,8 @@ config path     Print the user policy path.
 		command = "config init"
 	case slices.Equal(args, []string{"codex"}):
 		command = "codex"
+	case slices.Equal(args, []string{"codex", "--private"}):
+		command = "codex --private"
 	case slices.Equal(args, []string{"codex", "--catalog"}) && explicitPath == "":
 		command = "codex --catalog"
 	default:
@@ -87,11 +91,28 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		_, err := fmt.Fprintln(out, path)
 		return err
 	}
-	models, err := loadCodexCatalog()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("determine the working directory: %w", err)
+	}
+	disclosure, err := newDisclosureCheck(cwd, p.Sharing.ProtectedPaths)
 	if err != nil {
 		return err
 	}
-	return configureOrdinarySlots(path, p, models, in, out, prompts)
+	session := promptSession{disclosure: disclosure, privateRequested: command == "codex --private"}
+	session.checkoutHold = disclosure.checkCheckout()
+	input := bufio.NewScanner(in)
+	input.Buffer(make([]byte, 4096), 64<<10)
+	if session.holdReason() == "" {
+		models, err := loadCodexCatalog()
+		if err != nil {
+			return err
+		}
+		if err := configureOrdinarySlots(path, p, models, input, out, prompts); err != nil {
+			return err
+		}
+	}
+	return session.run(input, out)
 }
 
 func loadCodexCatalog() ([]catalogModel, error) {

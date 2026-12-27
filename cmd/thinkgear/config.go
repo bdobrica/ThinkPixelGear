@@ -29,14 +29,19 @@ type ordinaryBindings struct {
 	High   modelBinding `toml:"high"`
 }
 
+type sharingPolicy struct {
+	ProtectedPaths []string `toml:"protected_paths"`
+}
+
 type policy struct {
 	source        []byte
 	SchemaVersion int `toml:"schema_version"`
 	Router        struct {
 		Metrics []string `toml:"metrics"`
 	} `toml:"router"`
-	Models ordinaryBindings `toml:"models"`
-	Rules  []struct {
+	Models  ordinaryBindings `toml:"models"`
+	Sharing sharingPolicy    `toml:"sharing"`
+	Rules   []struct {
 		ID      string               `toml:"id"`
 		Weight  float64              `toml:"weight"`
 		Choices map[string][]float64 `toml:"choices"`
@@ -134,6 +139,15 @@ func decodePolicy(data []byte) (policy, error) {
 	}
 	if !seen["complexity"] || !seen["reasoning"] {
 		return p, errors.New("router.metrics must include complexity and reasoning")
+	}
+	if p.Sharing.ProtectedPaths == nil {
+		var defaults struct {
+			Sharing sharingPolicy `toml:"sharing"`
+		}
+		if err := toml.Unmarshal(defaultPolicy, &defaults); err != nil {
+			return p, errors.New("invalid bundled sharing policy")
+		}
+		p.Sharing = defaults.Sharing
 	}
 	for i, binding := range p.Models.inOrder() {
 		if err := validateBinding(*binding); err != nil {

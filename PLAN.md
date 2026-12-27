@@ -30,6 +30,8 @@ The [GEAR-050 spike](TODO.md#first-codex-session) used Codex CLI 0.180.0, a temp
 5. **Apply.** Compare provider, model and effort against the host’s current settings where the installed build exposes them. Follow the [Codex contract](#codex-dispatch). For a [provider change](#provider-changes), choose the thread before setting the model. The turn fields only select a model and effort within a provider. Bind the decision to one local submission ID, then record the returned turn ID. Keep the choice fixed through the tool loop. Never change privacy boundaries in the middle of a tool call.
 6. **Observe.** Stream the answer, surface approval requests to the user and handle cancellation. Wait for `turn/completed`. For ordinary sessions attach reported usage, any model reroute and the outcome separately to the same decision ID. A completed turn can still leave the user’s problem unsolved.
 
+GEAR-003 provides the line-oriented local prompt preview. It checks the checkout before catalog lookup and shares the input reader with slot setup. `/status`, `/why`, `/help` and `/exit` are local controls. The preview creates zero threads and submits zero turns. Scoring, thread creation and dispatch follow in the checklist.
+
 ### Codex dispatch
 
 | Situation | Action |
@@ -317,6 +319,8 @@ Hold the pending draft in launcher memory only. At the next eligible user turn, 
 “One use” describes ThinkPixelGear’s delivery. An approved note may remain in the receiving thread and affect later tool calls. Approval covers that destination only. Keep the note out of later classifier inputs and require fresh consent before sharing that thread with another provider. Use reset to carry no conversation forward. If an adapter cannot distinguish pending, approved and submitted notes, support reset alone.
 
 ## Data privacy
+
+The prompt preview checks credential-shaped text and matches exact pasted decision credential values from the launcher environment. It checks named paths, `@path` references and resolved symlink targets against `sharing.protected_paths`. Relative globs apply within the checkout and `**` spans path segments. An omitted list uses the bundled patterns. The preview performs metadata checks only and displays a fixed reason for a hold. `--private` and a protected checkout skip catalog lookup. The private request in this preview is session-local and holds ordinary input until `/privacy off`.
 
 Enforce baseline disclosure checks even when both optional metrics are disabled. Check the repository, resolved paths, attachments and proposed outgoing fields before remote classification and coding dispatch. Honor every active privacy lock even after a config edit. A local-only requirement or explicit private request without a usable private route must remain unsent. Keep credentials and disallowed content out of decision requests and local diagnostics. A private path can limit the eligible destinations. It does not add to `S`. Equally, a high `S` grants no extra access to files, tools or history.
 

@@ -1,0 +1,184 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestCodexPreviewAfterRemap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell fixture")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	log := filepath.Join(dir, "rpc.log")
+	t.Setenv("PATH", dir)
+	t.Setenv("GEAR_FIXTURE_LOG", log)
+	t.Setenv("TYPESAFE_API_KEY", "synthetic-jev-value")
+	t.Setenv("THINKGEAR_OPENAI_API_KEY", "synthetic-openai-value")
+	catalog, err := json.Marshal([]catalogModel{testCatalogModel("gpt-6-luna", "medium", "low", "medium", "high")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+if [ "${TYPESAFE_API_KEY+x}${THINKGEAR_OPENAI_API_KEY+x}" ]; then
+    printf 'credential inherited\n' >> "$GEAR_FIXTURE_LOG"
+    exit 1
+fi
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$GEAR_FIXTURE_LOG"
+    case "$line" in
+        *'"method":"initialize"'*) printf '%s\n' '{"id":1,"result":{}}';;
+        *'"method":"model/list"'*) printf '%s\n' '{"id":2,"result":{"data":` + string(catalog) + `}}';;
+    esac
+done
+`
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	input := strings.NewReader(strings.Join([]string{
+		"gpt-6-luna", "gpt-6-luna",
+		"/status", "/why",
+		"TYPESAFE_API_KEY=synthetic-jev-value",
+		"Here is synthetic-openai-value",
+		"Read .env.local before changing the flag.",
+		"/sensitive", "/why", "Check the sensitive fixture.",
+		"/privacy on", "/auto", "Check the private fixture.",
+		"/privacy off", "Change the documented flag from 10 to 30.",
+		"/exit", "This line is past exit.",
+	}, "\n"))
+	var out, diagnostics bytes.Buffer
+	if err := runCommand("codex", filepath.Join(dir, "thinkgear.toml"), input, &out, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	for message, count := range map[string]int{
+		"Ordinary preview. No Codex thread or turn is active.":      1,
+		"No routing decision yet.":                                  2,
+		"Held locally. The prompt appears to contain a credential.": 2,
+		"Held locally. The prompt names a protected path.":          1,
+		"Held locally. " + sensitiveHold:                            1,
+		"Held locally. " + privateHold:                              3,
+		"Prompt passed local checks.":                               1,
+	} {
+		if got := strings.Count(out.String(), message); got != count {
+			t.Errorf("%q occurred %d times, want %d in %q", message, got, count, &out)
+		}
+	}
+	for _, private := range []string{"synthetic-jev-value", "synthetic-openai-value", ".env.local", "Check the private fixture.", "documented flag", "past exit"} {
+		if strings.Contains(out.String()+diagnostics.String(), private) {
+			t.Error("prompt content appeared in output or diagnostics")
+		}
+	}
+	sent, err := os.Open(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sent.Close()
+	var methods []string
+	decoder := json.NewDecoder(sent)
+	for {
+		var request struct{ Method string }
+		if err := decoder.Decode(&request); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("read fixture request: %v", err)
+		}
+		methods = append(methods, request.Method)
+	}
+	if !slices.Equal(methods, []string{"initialize", "initialized", "model/list"}) {
+		t.Fatalf("unexpected App Server requests: %v", methods)
+	}
+}
+
+func TestCodexPreviewSkipsCatalogForHeldCheckoutOrMode(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("PATH", filepath.Join(base, "no-executables"))
+	config := filepath.Join(base, "thinkgear.toml")
+	for _, trial := range []struct {
+		command string
+		dir     string
+		reason  string
+	}{
+		{"codex --private", base, privateHold},
+		{"codex", filepath.Join(base, "secrets", "project"), "The checkout matches a protected path."},
+	} {
+		t.Run(trial.command, func(t *testing.T) {
+			if err := os.MkdirAll(trial.dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(trial.dir)
+			var out bytes.Buffer
+			input := strings.NewReader("/why\nCheck the working tree.\n/exit\n")
+			if err := runCommand(trial.command, config, input, &out, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(out.String(), "Held locally. "+trial.reason) != 2 || strings.Contains(out.String(), "passed local checks") {
+				t.Fatalf("unexpected held session output: %q", &out)
+			}
+		})
+	}
+}
+
+func TestPromptDisclosureChecksResolvedAndRepositoryPaths(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, "repo")
+	cwd := filepath.Join(project, "docs")
+	if err := os.MkdirAll(cwd, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".git"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	protectedFile := filepath.Join(project, "config key.pem")
+	if err := os.WriteFile(protectedFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	haveSymlink := os.Symlink(protectedFile, filepath.Join(cwd, "alias")) == nil
+	internal := filepath.Join(project, "internal")
+	if err := os.Mkdir(internal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	haveDirSymlink := os.Symlink(internal, filepath.Join(cwd, "linked")) == nil
+	check, err := newDisclosureCheck(cwd, []string{"**/.env*", "**/*.pem", "**/secrets/**", "internal/**"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trial := range []struct{ input, want string }{
+		{"Read --file=../.env.local", "protected path"},
+		{`Read @"../config key.pem"`, "protected path"},
+		{"Read ../internal/new.txt", "protected path"},
+		{"Read @missing.txt", "could not be verified"},
+		{"Read config.go and update the CLI timeout.", ""},
+		{"Describe how this project manages secrets.", ""},
+		{"See https://example.com/usage", ""},
+		{"OPENAI_API_KEY=dummy-local-value", "credential"},
+		{"Authorization: Bearer synthetic", "credential"},
+	} {
+		if got := check.checkPrompt(trial.input); (trial.want == "" && got != "") || !strings.Contains(got, trial.want) {
+			t.Errorf("checkPrompt(%q) = %q, want %q", trial.input, got, trial.want)
+		}
+	}
+	if haveSymlink && !strings.Contains(check.checkPrompt("Read alias"), "protected path") {
+		t.Error("prompt naming a symlink to a protected file was admitted")
+	}
+	if haveDirSymlink && !strings.Contains(check.checkPrompt("Create linked/new.txt"), "protected path") {
+		t.Error("prompt naming a new file under a protected symlink was admitted")
+	}
+	if _, err := newDisclosureCheck(cwd, []string{"**/[bad"}); err == nil {
+		t.Error("invalid protected-path glob was accepted")
+	}
+	protectedRepo, err := newDisclosureCheck(cwd, []string{filepath.ToSlash(project)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(protectedRepo.checkCheckout(), "protected path") {
+		t.Error("a subdirectory of the protected checkout was admitted")
+	}
+}

@@ -16,7 +16,7 @@ type modelEfforts struct {
 	nativeDefault string
 }
 
-func configureOrdinarySlots(path string, p policy, models []catalogModel, in io.Reader, out, prompts io.Writer) error {
+func configureOrdinarySlots(path string, p policy, models []catalogModel, input *bufio.Scanner, out, prompts io.Writer) error {
 	catalog := make(map[string]modelEfforts)
 	for _, model := range models {
 		var levels []string
@@ -38,7 +38,6 @@ func configureOrdinarySlots(path string, p policy, models []catalogModel, in io.
 	ids := slices.Sorted(maps.Keys(catalog))
 
 	resolved := p.Models
-	input := bufio.NewScanner(in)
 	for i, binding := range resolved.inOrder() {
 		slot := ordinarySlots[i]
 		if _, found := catalog[binding.ID]; !found {

@@ -4,7 +4,7 @@
 
 Give your coding agent a task. ThinkPixelGear picks a model and reasoning level before each turn and shows which rules led to that choice. Inspect the full decision tree, watch decisions as you work or check whether the agent confirmed the requested model.
 
-ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots and inspect the catalog today. The [first interactive Codex session](TODO.md#first-codex-session) and [installer and inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
+ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots, inspect the catalog and try the local prompt preview. Live turns and [inspection tools](TODO.md#install-and-inspect) are planned. A one-week [comparison against a pinned baseline](TODO.md#measure-early) then decides which optional features earn their cost.
 
 ## Set up the Codex slots
 
@@ -14,7 +14,11 @@ With Go 1.24 or newer and `codex` on your PATH, run this from a ThinkPixelGear c
 go run ./cmd/thinkgear codex
 ```
 
-`thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices and prints the bindings. Setup ends before creating a thread or submitting a turn.
+`thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices, prints the bindings and opens a local preview.
+
+Enter `/status`, `/why` or `/help` in the preview. Type a short prompt to try the local disclosure checks. For example, `Read .env.local` is held with the bundled policy. Use `/exit` or end of input to leave. The preview creates zero threads and submits zero turns.
+
+`/sensitive` holds the next prompt. `/privacy on` holds ordinary input until `/privacy off`. Start in that held state with `thinkgear codex --private`, which also skips catalog lookup. Private execution and the sensitive destination are planned.
 
 Run `go run ./cmd/thinkgear codex --catalog` to see every advertised model and its supported and default reasoning efforts.
 
@@ -34,7 +38,7 @@ Start with **complexity and reasoning only**. Local rules choose among low, medi
 
 ## Try a Codex session
 
-Open a CLI repository with a README and a working Codex sign-in. Run `thinkgear tree` to inspect the defaults offline, then `thinkgear codex`. The launcher checks the installed model catalog. If a suggested model or effort is unavailable, choose an advertised replacement. You can reuse the same model for several slots.
+This trial is for the planned live session. Open a CLI repository with a README and a working Codex sign-in. Run `thinkgear tree` to inspect the defaults offline, then `thinkgear codex`. The launcher checks the installed model catalog. If a suggested model or effort is unavailable, choose an advertised replacement. You can reuse the same model for several slots.
 
 Suppose the README includes a `--timeout 10` example. Substitute a real flag from your project and enter each prompt after the previous turn finishes.
 

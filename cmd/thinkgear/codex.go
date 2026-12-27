@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,8 +33,7 @@ func codexCatalog(ctx context.Context) ([]catalogModel, error) {
 	cmd.Env = make([]string, 0, len(env))
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
-		switch strings.ToUpper(name) {
-		case "TYPESAFE_API_KEY", "THINKGEAR_OPENAI_API_KEY":
+		if slices.Contains(decisionCredentialNames, strings.ToUpper(name)) {
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)

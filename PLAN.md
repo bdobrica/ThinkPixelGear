@@ -452,7 +452,39 @@ See the [comparison workflow](README.md#compare-routed-and-pinned-turns).
 
 The comparison uses each turn's original evidence independently. Classifier settings, matchers, progress cues, accumulated history and host preflight stay outside the simulation. The reported model and effort are policy projections. The command reads the policy and journal without writing either or starting a classifier, model or tool.
 
-A shadow trace measures disagreement. To estimate whether a different choice actually works, try a small authorized sample in isolated worktrees from the same commit, with the same acceptance criterion and comparable history. Include an atomic change, a planned implementation and an investigation. Compare the diff and relevant tests before tuning. Defer SQLite, a daemon and learned profiles until a concrete bottleneck appears.
+### Controlled worktree comparison
+
+The [GEAR-031 runner](tests/routing_comparison.py) creates a disposable Git repository with a small Python CLI and a fixed starting commit. Each policy gets an independent detached worktree and fresh Codex thread for each task. The first task requests a one-line README correction. The second implements the planned JSON flag and checks it with and without a config file alongside the existing plain output. The third reproduces the config override, explains the merge and leaves a clean worktree. The prompts and acceptance checks are fixed in the runner.
+
+The three pins use the same reasoning ladders and local evaluator as automatic local routing. The Jev policy uses the same bindings and changes only the evaluator and its field approval. It allows up to six seconds for a hosted judgment and shares `prompt_summary`, `repo_profile` and `task_state`. The start order rotates across tasks. Code executes in the Codex sandbox with network and approvals disabled. A preflight checks that the synthetic workspace is writable and a probe in the Codex profile is unreadable to tools. [Codex permission profiles](https://learn.chatgpt.com/docs/permissions)
+
+Run on Linux with Git, Python 3 and Codex CLI 0.180.0. With authorization for the Codex account and hosted Jev key, provide `JEV_API_KEY` in the process environment and give the runner the path to the Codex sign-in file. The runner uses a disposable Codex profile and removes the scratch worktrees and state when it finishes. Allow 15 submitted turns and up to three hosted classifier requests. A turn can make additional coding-provider requests for tools.
+
+```sh
+go build -o /tmp/thinkgear-comparison ./cmd/thinkgear
+python3 tests/routing_comparison.py /tmp/thinkgear-comparison "$(command -v codex)" \
+  --auth-file "${CODEX_HOME:-$HOME/.codex}/auth.json" > comparison.jsonl
+```
+
+Compare the `measured` rows by task and policy. Each `accepted` outcome passed the independent diff and task checks. Use elapsed time, latest reported usage and decision latency together, and count validated Jev judgments separately from fallback. A missing reroute leaves the served model unknown. The `shadow` rows give a local recommendation for each starting task and never enter the outcome or cost comparison. The `fixture` rows from loopback testing establish that admission, checks and reporting work. Each policy has one sample per task, so use the live rows to describe this sample and keep broader conclusions for repeated work. One-turn cells provide no evidence about model switches or long threads.
+
+#### Live sample on December 27, 2026
+
+The authorized Codex 0.180.0 and hosted Jev run used fixture commit `8e3e001817290cd326a12d6d942048bda62922a8`. All 15 turns completed and passed acceptance. Local routing and Jev both requested low at low effort, medium at medium effort and high at high effort for the atomic, specified and exploratory tasks respectively. Jev made three requests and supplied two scope judgments. It fell back locally on the atomic task at 0.47 confidence against a 0.5 cutoff.
+
+| Policy | Accepted | Atomic / specified / exploratory (s) | Seconds per accepted task | Reported tokens per accepted task | Mean decision (ms) | Tool items |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Always-low | 3/3 | 6.06 / 19.23 / 18.54 | 14.61 | 10,058 | 0.15 | 10 |
+| Always-medium | 3/3 | 9.41 / 29.29 / 17.41 | 18.70 | 12,670 | 0.23 | 21 |
+| Always-high | 3/3 | 7.83 / 22.38 / 17.85 | 16.02 | 12,259 | 0.16 | 18 |
+| Local routing | 3/3 | 8.71 / 22.05 / 17.41 | 16.05 | 11,700 | 0.22 | 18 |
+| Hosted Jev routing | 3/3 | 7.09 / 21.69 / 17.51 | 15.43 | 12,532 | 1176.21 | 15 |
+
+Always-low had the shortest average elapsed time and fewest reported tokens in this sample. All 15 turns reported usage and cache reads, with no retry notices or observed reroutes. The observed weekly account window stayed at 8% and billing cost was unknown. The timings and latest usage can reflect cache reuse across cells and variation in tool activity.
+
+The separate local shadow recommendations matched both automatic policies on all three requested pairs. Each pin differed from the shadow recommendation on two of three pairs. These counts describe disagreement at the same starting state.
+
+Defer SQLite, a daemon and learned profiles until a concrete bottleneck appears.
 
 ## ThinkPixel boundary
 

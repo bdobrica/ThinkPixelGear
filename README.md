@@ -129,6 +129,8 @@ Decision timing, requested model switches, cache reads, classifier calls, Codex 
 
 For GEAR-053, follow the [one-week trial](PLAN.md#one-week-routing-comparison) to keep the groups comparable and check whether low-slot follow-ups in long threads lead to rework.
 
+For GEAR-031, the [controlled worktree comparison](PLAN.md#controlled-worktree-comparison) runs three synthetic tasks across the three pinned slots, local routing and hosted Jev. It applies the same acceptance checks in each worktree and reports shadow recommendations separately.
+
 ## Observe stock Codex
 
 From a stable installation of the ThinkPixelGear binary, run `thinkgear install codex`. In Codex, open `/hooks` and review and trust the ThinkPixelGear command. The registration is in `$CODEX_HOME/hooks.json` or `~/.codex/hooks.json`. [Codex hook review](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)

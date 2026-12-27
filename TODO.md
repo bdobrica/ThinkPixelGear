@@ -45,7 +45,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 - [x] **GEAR-051** Added `/ok` and `/stuck` to tag the latest recorded result. Protocol tests verified replacement of tags, visibility in `/why` and offline explanations, and zero extra App Server requests.
 - [x] **GEAR-052** Added offline [`thinkgear stats`](README.md#compare-routed-and-pinned-turns) for counts, corrections, elapsed time and tokens per accepted task by selection source. A loopback Codex trial verified routed and pinned groups, separate unknown outcomes, missing usage and an unchanged journal. Tests cover checkout scope and exclusion of shadow and private records.
-- [ ] **GEAR-053** Run one week of real work alternating routed sessions with one pinned to `medium`. Compare the groups. Check low-slot follow-ups in long threads for corrections. Record in PLAN whether to continue to Jev, privacy, the fourth slot and OpenCode, whether to widen the [effort ladder](PLAN.md#model-settings), and which weight to tune first.
+- [ ] **GEAR-053** Run the [one-week trial](PLAN.md#one-week-routing-comparison) on real work, alternating routed sessions with one pinned to `medium`. Compare the groups. Check low-slot follow-ups in long threads for corrections. Record in PLAN whether to continue to Jev, privacy, the fourth slot and OpenCode, whether to widen the [effort ladder](PLAN.md#model-settings), and which weight to tune first.
 
 **Try it.** Pin `medium` for one session and route the next. Tag each accepted result with `/ok`. Run `thinkgear stats`. If routing does not beat the pin on accepted outcomes, tokens or time on your own tasks, stop and tune the rules before adding features.
 

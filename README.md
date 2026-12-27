@@ -112,6 +112,8 @@ Alternate automatic sessions with sessions pinned using `/model medium`. Tag res
 
 Each `/ok` tag counts as one accepted task for this comparison. Time and tokens per accepted task divide each source’s totals across all outcomes by its accepted count, so retries and untagged attempts contribute to the totals. Elapsed time includes routing and turn execution as recorded in the journal. Token totals sum the latest saved input and output counts for each turn, with cached tokens already included in input. The report shows how many turns supplied usage and leaves tokens per accepted task unknown when any turn in that source is missing usage. Shadow recommendations, private work and pending private handoffs are excluded.
 
+For GEAR-053, follow the [one-week trial](PLAN.md#one-week-routing-comparison) to keep the groups comparable and check whether low-slot follow-ups in long threads lead to rework.
+
 ## Observe stock Codex
 
 From a stable installation of the ThinkPixelGear binary, run `thinkgear install codex`. In Codex, open `/hooks` and review and trust the ThinkPixelGear command. The registration is in `$CODEX_HOME/hooks.json` or `~/.codex/hooks.json`. [Codex hook review](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)

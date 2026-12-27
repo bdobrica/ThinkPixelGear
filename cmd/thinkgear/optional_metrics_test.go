@@ -155,7 +155,7 @@ remote_fields = ["prompt_summary", "repo_profile", "task_state"]
 			if strings.Count(out.String(), "No routing decision yet.") != 2 ||
 				strings.Count(out.String(), "Held locally. "+privateHold) != 4 ||
 				!strings.Contains(out.String(), "Next prompt may share the active thread's history with ZAI") ||
-				!strings.Contains(out.String(), "Use /privacy on or /privacy off.") {
+				!strings.Contains(out.String(), "A reviewed summary requires a verified private session") {
 				t.Fatalf("unexpected private hold or summary handling:\n%s", &out)
 			}
 			run("/privacy off", "/why", afterReset, "/why", "/exit")

@@ -10,8 +10,9 @@ type promptLine struct {
 // Only approval prompts need to wait for both terminal input and host events.
 // Keep any outstanding read for the next prompt if the host resolves it first.
 type promptInput struct {
-	scanner *bufio.Scanner
-	pending chan promptLine
+	scanner        *bufio.Scanner
+	pending        chan promptLine
+	discardPending bool
 }
 
 func (in *promptInput) scan() promptLine {
@@ -27,6 +28,10 @@ func (in *promptInput) read() promptLine {
 	}
 	line := <-in.pending
 	in.pending = nil
+	if in.discardPending {
+		in.discardPending = false
+		return promptLine{ok: line.ok}
+	}
 	return line
 }
 

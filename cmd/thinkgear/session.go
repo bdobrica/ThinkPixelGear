@@ -30,6 +30,7 @@ type promptSession struct {
 	privateLock               string
 	privateGuard              *os.File
 	privateConversation       *privateConversation
+	pendingSummary            string
 	sensitiveOnce             bool
 	pin                       modelPin
 	setupOrdinary             func(policy) error
@@ -103,6 +104,12 @@ func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
 		if line == "" {
 			continue
 		}
+		if slices.Equal(strings.Fields(strings.ToLower(line)), []string{"/privacy", "off", "--summary"}) {
+			if err := s.draftPrivateSummary(&input, out); err != nil {
+				return err
+			}
+			continue
+		}
 		message, exit := s.handleControl(line)
 		if exit {
 			return nil
@@ -128,7 +135,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off\nDuring a turn, press Ctrl+C to cancel. Approval prompts also accept /cancel.", false
+		return "/status, /why, /help, /exit\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":
@@ -159,6 +166,12 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		return "No routing decision yet.", false
 	case "/resume":
 		return "Resume is unavailable.", false
+	case "/summary":
+		if strings.EqualFold(args, "discard") && s.pendingSummary != "" {
+			s.pendingSummary = ""
+			return "Private summary discarded.", false
+		}
+		return "No summary review is active.", false
 	case "/history":
 		return s.allowHistory(args), false
 	case "/privacy":
@@ -267,9 +280,19 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
 
-	recommendation, nextTask, err := s.evaluatePrompt(current, input, out)
-	if err != nil {
-		return err
+	note := s.pendingSummary
+	s.pendingSummary = ""
+	var recommendation routeDecision
+	var nextTask taskState
+	if note == "" {
+		var err error
+		recommendation, nextTask, err = s.evaluatePrompt(current, input, out)
+		if err != nil {
+			return err
+		}
+	} else {
+		repo := s.disclosure.repoFacts(&s.specifications)
+		recommendation, nextTask = current.rubrics.evaluate(input, repo, s.task, s.bindings)
 	}
 	reason = s.selectRoute(&recommendation, current.Models.Sensitive, pin, source)
 	s.lastDecision = recommendation
@@ -308,6 +331,14 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	if _, err := fmt.Fprintln(out, decision.dispatch); err != nil {
 		return err
 	}
+	if note != "" {
+		var proceed bool
+		note, proceed, err = s.reviewPrivateSummary(note, decision, lines, out, interrupt)
+		if err != nil || !proceed {
+			decision.dispatch = "Canceled before submission."
+			return err
+		}
+	}
 	select {
 	case <-interrupt:
 		if previous.ID != "" && s.thread.ID != previous.ID {
@@ -318,7 +349,7 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 		return err
 	default:
 	}
-	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber)
+	decision.turn, err = s.server.runTurnWith(params, lines, out, interrupt, &s.nextApprovalNumber, turnOptions{approvedNote: note})
 	if err != nil {
 		return err
 	}
@@ -381,6 +412,7 @@ func (s *promptSession) enterPrivacyHold() {
 	s.closeOrdinary()
 	s.privateRequested = true
 	s.sensitiveOnce, s.pin = false, modelPin{}
+	s.pendingSummary = ""
 	s.task, s.lastDecision = taskState{}, routeDecision{}
 	s.specifications = specificationCache{}
 }
@@ -398,6 +430,7 @@ func (s *promptSession) verifyPrivacyEntry() error {
 	if err != nil {
 		return err
 	}
+	s.disclosure = d
 	if s.privateGuard == nil {
 		s.privateGuard, err = acquirePrivacyGuard(s.privateLock)
 		if err != nil {
@@ -412,6 +445,7 @@ func (s *promptSession) verifyPrivacyEntry() error {
 }
 
 func (s *promptSession) resetPrivacy() string {
+	s.pendingSummary = ""
 	archive, err := s.closePrivate()
 	if err != nil {
 		s.privateProblem = err.Error()
@@ -457,25 +491,29 @@ func (s *promptSession) privateStatus() string {
 }
 
 func (s *promptSession) submitPrivatePrompt(input string, lines *promptInput, out io.Writer) error {
-	conversation := s.privateConversation
-	settings, err := conversation.server.readIdleSettings(conversation.thread)
-	if err != nil || settings != conversation.settings {
-		return s.holdAfterPrivateFailure(out)
-	}
-	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt)
-	defer signal.Stop(interrupt)
-	params := turnStartParams{
-		ThreadID: conversation.thread.ID, Model: settings.model, Effort: settings.effort,
-		Input: [1]textInput{{Type: "text", Text: input}},
-	}
-	var approvals int
-	turn, err := conversation.server.runTurn(params, lines, out, interrupt, &approvals)
+	turn, err := s.runPrivateTurn(input, lines, out, nil)
 	if err != nil {
 		return s.holdAfterPrivateFailure(out)
 	}
 	_, err = fmt.Fprintln(out, "Private turn "+turn.Status+".")
 	return err
+}
+
+func (s *promptSession) runPrivateTurn(input string, lines *promptInput, out io.Writer, onMessage func(string)) (hostTurn, error) {
+	conversation := s.privateConversation
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	settings, err := conversation.server.readIdleSettings(conversation.thread)
+	if err != nil || settings != conversation.settings {
+		return hostTurn{}, errors.New("could not verify the private model and effort")
+	}
+	params := turnStartParams{
+		ThreadID: conversation.thread.ID, Model: settings.model, Effort: settings.effort,
+		Input: [1]textInput{{Type: "text", Text: input}},
+	}
+	var approvals int
+	return conversation.server.runTurnWith(params, lines, out, interrupt, &approvals, turnOptions{private: true, onMessage: onMessage})
 }
 
 func (s *promptSession) holdAfterPrivateFailure(out io.Writer) error {

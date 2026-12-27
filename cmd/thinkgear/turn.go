@@ -63,17 +63,37 @@ type liveTurn struct {
 	answerOpen      bool
 	cancelRequested bool
 	interruptID     string
+	private         bool
+	onMessage       func(string)
+}
+
+type turnOptions struct {
+	private      bool
+	onMessage    func(string)
+	approvedNote string
 }
 
 func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int) (hostTurn, error) {
+	return s.runTurnWith(params, in, out, interrupt, approvalNumber, turnOptions{})
+}
+
+func (s *appServer) runTurnWith(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int, opts turnOptions) (hostTurn, error) {
 	s.startReading()
-	requestID, err := s.send("turn/start", params)
+	var wire any = params
+	if opts.approvedNote != "" {
+		wire = struct {
+			turnStartParams
+			Input []textInput `json:"input"`
+		}{params, []textInput{params.Input[0], {Type: "text", Text: "Reviewed private-session summary:\n" + opts.approvedNote}}}
+	}
+	requestID, err := s.send("turn/start", wire)
 	if err != nil {
 		return hostTurn{}, fmt.Errorf("Codex delivery unknown: %w", err)
 	}
 	turn := liveTurn{
 		server: s, threadID: params.ThreadID, out: out, approvalNumber: approvalNumber,
 		streamed: make(map[string]bool), fileChanges: make(map[string]json.RawMessage),
+		private: opts.private, onMessage: opts.onMessage,
 	}
 	queued, err := turn.waitForStart(requestID, interrupt)
 	if err != nil {
@@ -224,7 +244,7 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		return "", nil
 	}
 	if len(msg.ID) != 0 {
-		if event.TurnID != t.id {
+		if t.private || event.TurnID != t.id {
 			return "", t.server.unsupportedRequest(msg.ID)
 		}
 		return "", t.enqueueApproval(msg, event.ItemID)
@@ -282,6 +302,9 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 	case "item/completed":
 		delete(t.fileChanges, event.Item.ID)
 		if event.Item.Type == "agentMessage" {
+			if t.onMessage != nil {
+				t.onMessage(event.Item.Text)
+			}
 			if t.streamed[event.Item.ID] {
 				delete(t.streamed, event.Item.ID)
 				return "", t.breakLine()

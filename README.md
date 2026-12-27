@@ -124,7 +124,7 @@ If both apply, privacy wins. If you request private mode without configuring it,
 
 Run `thinkgear doctor` from the checkout to check the private profile. It uses Linux Bubblewrap, the installed Codex CLI, Ollama with a preloaded tool-capable model, and age. Enable `privacy` in the trusted user policy and configure [the private binding and archive recipient](PLAN.md#privacy-mode). Keep the age identity offline or protected separately from the ordinary agent.
 
-Suppose you need to diagnose a customer log locally, then ask a cloud model to help write a regression test. Enable `privacy` and configure the local model once. The proposed launcher provides three controls.
+Suppose you need to diagnose a customer log locally, then ask a cloud model to help write a regression test. Enable `privacy` and configure the local model once.
 
 | Command | What happens |
 | --- | --- |
@@ -132,7 +132,7 @@ Suppose you need to diagnose a customer log locally, then ask a cloud model to h
 | `/privacy off` | End private work and reset. The next prompt starts an empty ordinary conversation. Nothing from the private conversation is forwarded. |
 | `/privacy off --summary` | Draft a short note locally. Review, edit and approve the exact text and destination before it accompanies the next prompt in a fresh session. |
 
-A useful note might be “Empty date fields cause the parser to reject an entire row. Add a regression test with synthetic data.” Check the note for customer details, log excerpts and tool output before approving it. The approved text can remain in the receiving session’s history. Skip the note when no context needs to cross.
+A useful note might be “Empty date fields cause the parser to reject an entire row. Add a regression test with synthetic data.” In strict Codex mode, enter the next ordinary prompt and review the exact note and destination. Use `/summary edit <text>` to revise it, `/summary approve` to send it once with the prompt, or `/summary discard` to send the prompt alone. The approved text can remain in the receiving session’s history.
 
 **Privacy takes precedence.** Even if the topic would normally select GLM-5.4, private mode uses the local model. Jev, OpenAI Decisions and remote tools stay off. If local execution is unavailable, the launcher keeps the prompt unsent. Use `thinkgear codex --private` to begin locally from the outset. After an interrupted exit, the launcher waits for a new private session or an explicit reset.
 

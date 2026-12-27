@@ -53,3 +53,39 @@ func TestPrivateConversationDoesNotCreateOrdinaryDecisions(t *testing.T) {
 		t.Fatalf("private work entered routing inspection:\n%s", &out)
 	}
 }
+
+func TestPrivacyResetStartsFreshWithoutSummary(t *testing.T) {
+	s, oldCalls := providerTestSession(t, "fork")
+	s.lastDecision.id = 1
+	s.task = taskState{hasPriorTurn: true, resolution: knownFix}
+	s.pin = modelPin{slot: "high", effort: "max"}
+	s.allowHistory("fork ZAI")
+	closed := false
+	s.server = newAppServer(strings.NewReader(""), oldCalls)
+	s.server.close = func() { closed = true }
+	s.enterPrivacyHold()
+	archived := false
+	s.privateConversation = &privateConversation{finish: func() (string, error) {
+		archived = true
+		return "/vault/workspace.tar.age", nil
+	}}
+	message, _ := s.handleControl("/privacy off")
+	if !strings.Contains(message, "Encrypted workspace saved") || !closed || !archived ||
+		s.privateRequested || s.privateConversation != nil || s.lastDecision.id != 0 ||
+		s.task.hasPriorTurn || s.pin.slot != "" || s.historyGrant.source != "" || oldCalls.Len() != 0 {
+		t.Fatal("reset retained old state or did not close both conversations")
+	}
+	var freshCalls bytes.Buffer
+	start := strings.Replace(fixtureThread(1, "sample", "low", "idle"), "fixture-thread", "fresh-ordinary", 1)
+	read := strings.Replace(fixtureThread(2, "sample", "low", "idle"), "fixture-thread", "fresh-ordinary", 1)
+	s.server = newAppServer(strings.NewReader(start+read), &freshCalls)
+	decision := providerTestDecision("openai", "sample", "low")
+	params, err := s.prepareTurn("  New ordinary text.  ", &decision)
+	if err != nil || params.ThreadID != "fresh-ordinary" || params.Input[0].Text != "  New ordinary text.  " {
+		t.Fatalf("ordinary turn after reset = %+v, %v", params, err)
+	}
+	calls := providerTestCalls(t, &freshCalls, "thread/start", "thread/read")
+	if calls[0]["cwd"] != s.cwd || calls[0]["input"] != nil || calls[0]["threadId"] != nil {
+		t.Fatalf("reset tried to seed an old thread: %v", calls[0])
+	}
+}

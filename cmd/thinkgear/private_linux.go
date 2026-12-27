@@ -285,6 +285,9 @@ func startPrivateRuntime(ctx context.Context, profile privateProfile, d disclosu
 		if err := os.Rename(archivePath, final); err != nil {
 			return "", errors.New("could not finalize the encrypted workspace archive")
 		}
+		if err := syncPrivacyState(final); err != nil {
+			return "", errors.New("could not synchronize the encrypted workspace archive")
+		}
 		return final, nil
 	}
 	preserveArchive = true

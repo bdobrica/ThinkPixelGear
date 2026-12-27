@@ -136,7 +136,7 @@ A useful note might be “Empty date fields cause the parser to reject an entire
 
 **Privacy takes precedence.** Even if the topic would normally select GLM-5.4, private mode uses the local model. Jev, OpenAI Decisions and remote tools stay off. If local execution is unavailable, the launcher keeps the prompt unsent. Use `thinkgear codex --private` to begin locally from the outset. After an interrupted exit, the launcher waits for a new private session or an explicit reset.
 
-Resetting the conversation does not erase files or past provider records. Private edits stay in a separate workspace until you choose what to bring back. See [privacy mode](PLAN.md#privacy-mode) and its [implementation steps](TODO.md#private-sessions).
+Plain reset closes the private host and prints the path to an encrypted `.tar.age` workspace archive. Decrypt it with the matching age identity in your private review environment. Copy specific reviewed files back if desired. The next ordinary turn starts with an empty thread in the original checkout. See [privacy mode](PLAN.md#privacy-mode) and its [implementation steps](TODO.md#private-sessions).
 
 ## When to prefer GLM-5.4
 

@@ -320,6 +320,8 @@ Stop new input, settle active tools and background tasks, invalidate queued mess
 
 Use a new logical session and a new native thread ID. Ignore the ordinary `cross_provider_history` policy even when it says `fork`. Never resume the old ordinary thread automatically. Do not use [Codex forks](https://learn.chatgpt.com/docs/app-server), transcript trimming or [OpenCode compaction](https://opencode.ai/docs/compaction/) for sanitization. A fork copies history and compaction can retain exact recent text. Reset controls what the next session receives. It does not erase existing logs, artifacts or earlier disclosures.
 
+The offline runtime stops Codex, Ollama and remaining tools before encrypting the project copy to the configured age recipient. Share only the encrypted artifact with the ordinary filesystem. A successful export and shutdown precede lock clearance. Keep the decryption identity in the private review environment.
+
 ### Optional summary
 
 Keep this feature separate from the reset path. The local model may propose a plain-language objective, non-identifying result and next step. Omit raw logs, code excerpts, credentials, personal details, unique identifiers, absolute paths and tool arguments. Treat the draft as untrusted text. Run local disclosure checks again after editing. Review matters because a summary can still reveal private facts.

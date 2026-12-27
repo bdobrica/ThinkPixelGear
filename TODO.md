@@ -84,6 +84,8 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 ### Optional features check
 
 - [ ] **GEAR-015** Exercise all four configurations with neither optional metric, each alone and both together. Confirm privacy takes precedence and Jev receives no private data. Compare a public moderation fixture, an unrelated API-key placeholder and the same fixture in private mode. Check both exit paths with the marker trial. Review coverage of input integrity, effort changes, history sharing and one decision per turn. Leave unperformed provider-specific checks open.
+  - Offline, run `go test ./cmd/thinkgear -run '^TestOptionalMetricsMatrix$'`. The Codex and Jev fixtures cover all four metric combinations. The public topic uses the fourth slot only when enabled, the API-key placeholder uses ordinary routing, and the private hold calls neither fixture. The test checks exact input, effort readback, discarded history authorization and a fresh ordinary thread after reset. Existing protocol tests cover authorized forks and one submission through a tool loop.
+  - [ ] Complete the private marker trial with a verified local model and isolated workspace after GEAR-034 through GEAR-038. The fixture checks that the current hold rejects the summary exit and clears on plain reset. The private log, tool output and file trial, reviewed summary delivery, and live GLM-5.4 provider check remain open.
 - [ ] **GEAR-016** Close concrete gaps from that run, starting with conflicting presets, lost acknowledgments and cancellation between update and send. Recheck pins, `/auto` and a disabled metric with an active privacy lock. Demonstrate that uncertain delivery never causes an automatic duplicate.
 
 ## Adapt across sessions

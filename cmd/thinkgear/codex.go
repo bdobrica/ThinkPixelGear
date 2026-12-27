@@ -48,6 +48,10 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 		}
 		cmd.Env = append(cmd.Env, entry)
 	}
+	return launchAppServer(ctx, cancel, cmd, experimental, 2*time.Second)
+}
+
+func launchAppServer(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, experimental bool, grace time.Duration) (*appServer, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
@@ -74,7 +78,7 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 	})
 	server := newAppServer(stdout, stdin)
 	server.cancel = cancel
-	server.close = func() {
+	server.closeChecked = func() error {
 		if server.stopReading != nil {
 			close(server.stopReading)
 		}
@@ -82,10 +86,11 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 		defer cancel()
 		defer stop()
 		stdin.Close()
-		timer := time.AfterFunc(2*time.Second, cancel)
+		timer := time.AfterFunc(grace, cancel)
 		defer timer.Stop()
-		_ = cmd.Wait()
+		return cmd.Wait()
 	}
+	server.close = func() { _ = server.closeChecked() }
 	if err := server.initialize(experimental); err != nil {
 		server.close()
 		return nil, err
@@ -99,6 +104,7 @@ type appServer struct {
 	nextID         int
 	cancel         context.CancelFunc
 	close          func()
+	closeChecked   func() error
 	messages       <-chan rpcRead
 	stopReading    chan struct{}
 	lateInterrupts map[string]bool

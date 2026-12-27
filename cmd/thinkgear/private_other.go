@@ -14,6 +14,10 @@ func checkPrivateRuntime(context.Context, privateProfile) error { return errPriv
 
 func privateRuntimeMain([]string) int { return 1 }
 
+func startPrivateRuntime(context.Context, privateProfile, disclosureCheck, string) (*privateConversation, error) {
+	return nil, errPrivatePlatform
+}
+
 func acquirePrivacyGuard(string) (*os.File, error) { return nil, errPrivatePlatform }
 func setPrivacyLock(string) error                  { return errPrivatePlatform }
 func clearPrivacyLock(string) error                { return errPrivatePlatform }

@@ -16,7 +16,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 const privateOllama = "http://127.0.0.1:11434"
@@ -66,10 +69,10 @@ func (r privateRuntime) command(ctx context.Context, mounts []string, mode strin
 		"--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
 		"--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin",
 		"--tmpfs", "/tmp", "--tmpfs", "/state", "--tmpfs", privateWorkdir,
-		"--ro-bind", r.launcher, "/gear/thinkgear", "--ro-bind", r.ollama, "/gear/ollama",
+		"--ro-bind", r.launcher, "/gear/thinkgear", "--ro-bind", r.ollama, "/gear/bin/ollama",
 		"--ro-bind", r.codex, "/gear/codex", "--ro-bind", r.age, "/gear/age",
 		"--ro-bind", r.profile.models, "/models",
-		"--ro-bind-try", filepath.Join(filepath.Dir(filepath.Dir(r.ollama)), "lib", "ollama"), "/ollama-lib",
+		"--ro-bind-try", filepath.Join(filepath.Dir(filepath.Dir(r.ollama)), "lib", "ollama"), "/gear/lib/ollama",
 		"--setenv", "HOME", "/state", "--setenv", "CODEX_HOME", "/state/codex",
 		"--setenv", "PATH", "/gear:/usr/bin:/bin", "--setenv", "SHELL", "/bin/sh",
 		"--setenv", "TMPDIR", "/tmp", "--setenv", "OLLAMA_HOST", "127.0.0.1:11434",
@@ -77,7 +80,7 @@ func (r privateRuntime) command(ctx context.Context, mounts []string, mode strin
 		"--chdir", privateWorkdir,
 	}
 	args = append(args, mounts...)
-	args = append(args, "--", "/gear/thinkgear", "__private-runtime", mode, r.profile.model, r.profile.recipient)
+	args = append(args, "--", "/gear/thinkgear", "__private-runtime", mode, r.profile.model, r.profile.recipient, r.profile.effort)
 	cmd := exec.CommandContext(ctx, r.bubblewrap, args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	return cmd
@@ -108,15 +111,198 @@ func checkPrivateRuntime(ctx context.Context, profile privateProfile) error {
 }
 
 func privateRuntimeMain(args []string) int {
-	if os.Getpid() != 1 || len(args) != 3 || args[0] != "check" {
+	if os.Getpid() != 1 || len(args) != 4 {
 		return 1
 	}
-	code := checkRuntimeProcess(args[1], args[2], nil)
-	fmt.Fprintln(os.Stdout, code)
+	// Protect the archive descriptor from processes launched as the runtime UID.
+	const prSetDumpable = 4
+	if _, _, err := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); err != 0 {
+		return 1
+	}
+	syscall.Umask(0077)
+	var ready func() int
+	switch args[0] {
+	case "check":
+	case "serve":
+		ready = func() int { return runPrivateCodex(args[1], args[2], args[3]) }
+	default:
+		return 1
+	}
+	code := checkRuntimeProcess(args[1], args[2], ready)
+	if args[0] == "check" {
+		fmt.Fprintln(os.Stdout, code)
+	}
 	if code != "ready" {
 		return 1
 	}
 	return 0
+}
+
+func runPrivateCodex(model, recipient, effort string) int {
+	if err := exec.Command("/usr/bin/cp", "-R", "/seed/.", privateWorkdir).Run(); err != nil {
+		return 1
+	}
+	config := map[string]any{
+		"model": model, "model_provider": privateProvider,
+		"approval_policy": "never", "sandbox_mode": "danger-full-access", "web_search": "disabled",
+		"model_providers": map[string]any{privateProvider: map[string]string{
+			"name": "Offline Ollama", "base_url": privateOllama + "/v1", "wire_api": "responses",
+		}},
+		"memories": separateThreadMemory(),
+		"history":  map[string]string{"persistence": "none"},
+		"features": map[string]bool{"apps": false, "hooks": false, "multi_agent": false, "memories": false},
+		"feedback": map[string]bool{"enabled": false}, "analytics": map[string]bool{"enabled": false},
+		"otel": map[string]any{"log_user_prompt": false, "exporter": "none", "trace_exporter": "none", "metrics_exporter": "none"},
+	}
+	if effort != "" {
+		config["model_reasoning_effort"] = effort
+	}
+	data, err := toml.Marshal(config)
+	if err != nil || os.WriteFile("/state/codex/config.toml", data, 0600) != nil {
+		return 1
+	}
+	codex := exec.Command("/gear/codex", "app-server", "--stdio")
+	codex.Stdin, codex.Stdout = os.Stdin, os.Stdout
+	hostErr := codex.Run()
+	// The runtime is PID 1 of a fresh PID namespace. Settle any surviving
+	// tools and inference workers before taking the workspace snapshot.
+	if !settlePrivateProcesses() {
+		return 1
+	}
+	if err := encryptPrivateWorkspace(recipient); err != nil || hostErr != nil {
+		return 1
+	}
+	return 0
+}
+
+func settlePrivateProcesses() bool {
+	if os.Getpid() != 1 {
+		return false
+	}
+	end := time.Now().Add(2 * time.Second)
+	for {
+		if err := syscall.Kill(-1, syscall.SIGKILL); errors.Is(err, syscall.ESRCH) {
+			return true
+		} else if err != nil {
+			return false
+		}
+		// Inference and tool reaping must not race with Go's wait for direct
+		// children. A zombie cannot write to the snapshot.
+		entries, err := os.ReadDir("/proc")
+		if err != nil {
+			return false
+		}
+		active := false
+		for _, entry := range entries {
+			pid := entry.Name()
+			if pid == "1" || strings.Trim(pid, "0123456789") != "" {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join("/proc", pid, "stat"))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			endName := bytes.LastIndexByte(data, ')')
+			if err != nil || endName < 0 || len(data) <= endName+2 || data[endName+2] != 'Z' {
+				active = true
+				break
+			}
+		}
+		if !active {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func encryptPrivateWorkspace(recipient string) error {
+	tar := exec.Command("/usr/bin/tar", "-C", privateWorkdir, "-cf", "-", ".")
+	plain, err := tar.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := tar.Start(); err != nil {
+		return err
+	}
+	age := exec.Command("/gear/age", "-r", recipient)
+	age.Stdin, age.Stdout = plain, os.Stderr
+	ageErr := age.Run()
+	plain.Close()
+	return errors.Join(ageErr, tar.Wait())
+}
+
+func startPrivateRuntime(ctx context.Context, profile privateProfile, d disclosureCheck, archiveDir string) (*privateConversation, error) {
+	r, err := findPrivateRuntime(profile)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := snapshotPrivateCheckout(profile, d)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(snapshot)
+	archive, err := os.CreateTemp(archiveDir, "workspace-*.tar.age.partial")
+	if err != nil {
+		return nil, errors.New("could not create the encrypted workspace archive")
+	}
+	archivePath := archive.Name()
+	preserveArchive := false
+	defer func() {
+		if !preserveArchive {
+			_ = archive.Close()
+			_ = os.Remove(archivePath)
+		}
+	}()
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := r.command(ctx, []string{"--ro-bind", snapshot, "/seed"}, "serve")
+	cmd.Stderr = archive
+	isolateInterrupts(cmd)
+	server, err := launchAppServer(ctx, cancel, cmd, true, 30*time.Second)
+	if err != nil {
+		return nil, errors.New("offline Codex startup failed; run thinkgear doctor to check the private profile")
+	}
+	conversation, err := openPrivateConversation(server, profile)
+	if err != nil {
+		server.close()
+		return nil, err
+	}
+	conversation.finish = func() (string, error) {
+		// Only the supervisor writes an age archive. Crash artifacts keep
+		// their partial suffix and are never handed to the ordinary session.
+		exitErr := server.closeChecked()
+		syncErr := archive.Sync()
+		closeErr := archive.Close()
+		if exitErr != nil || syncErr != nil || closeErr != nil {
+			return "", errors.New("private workspace export was interrupted")
+		}
+		if err := checkPrivateArchive(archivePath); err != nil {
+			return "", err
+		}
+		final := strings.TrimSuffix(archivePath, ".partial")
+		if err := os.Rename(archivePath, final); err != nil {
+			return "", errors.New("could not finalize the encrypted workspace archive")
+		}
+		return final, nil
+	}
+	preserveArchive = true
+	return conversation, nil
+}
+
+func checkPrivateArchive(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return errors.New("could not open the encrypted workspace archive")
+	}
+	defer f.Close()
+	const header = "age-encryption.org/v1\n"
+	var prefix [len(header)]byte
+	if _, err := io.ReadFull(f, prefix[:]); err != nil || string(prefix[:]) != header {
+		return errors.New("the private runtime did not produce an age archive")
+	}
+	return nil
 }
 
 func checkRuntimeProcess(model, recipient string, ready func() int) string {
@@ -138,7 +324,7 @@ func checkRuntimeProcess(model, recipient string, ready func() int) string {
 	if err := exec.CommandContext(ctx, "/gear/codex", "--version").Run(); err != nil {
 		return "tool"
 	}
-	service := exec.Command("/gear/ollama", "serve")
+	service := exec.Command("/gear/bin/ollama", "serve")
 	if err := service.Start(); err != nil {
 		return "runtime"
 	}

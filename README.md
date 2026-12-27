@@ -24,7 +24,7 @@ Codex applies its configured provider, sandbox and approval policy. When it asks
 
 ThinkPixelGear holds prompts such as `Read .env.local` under the bundled disclosure policy. Enter `/status` for the current mode, `/help` for controls or `/exit` to leave.
 
-Use `/model <slot> [effort]` to pin a slot and `/auto` to restore automatic selection. When the [fourth slot](#when-to-prefer-glm-54) is configured, `/sensitive` selects it for one prompt. `/privacy on` holds input until `/privacy off` while private execution is in development. Start in that held state with `thinkgear codex --private`, which also skips catalog lookup.
+Use `/model <slot> [effort]` to pin a slot and `/auto` to restore automatic selection. When the [fourth slot](#when-to-prefer-glm-54) is configured, `/sensitive` selects it for one prompt. Enter the [offline private profile](#work-privately) with `/privacy on` or `thinkgear codex --private`. If verification fails, the launcher holds input until an explicit reset or a new private start.
 
 Run `go run ./cmd/thinkgear codex --catalog` to see every advertised model and its supported and default reasoning efforts.
 

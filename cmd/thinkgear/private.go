@@ -23,6 +23,35 @@ type privateProfile struct {
 	checkout          string
 }
 
+type privateConversation struct {
+	server   *appServer
+	thread   codexThread
+	settings modelSettings
+	finish   func() (string, error)
+}
+
+func openPrivateConversation(server *appServer, profile privateProfile) (*privateConversation, error) {
+	started, err := server.openThread("thread/start", map[string]any{
+		"cwd": privateWorkdir, "ephemeral": true, "model": profile.model, "modelProvider": privateProvider,
+		"approvalPolicy": "never", "sandbox": "danger-full-access", "config": map[string]any{"memories": separateThreadMemory()},
+	})
+	if err != nil {
+		return nil, errors.New("offline Codex did not open an idle private thread")
+	}
+	thread := started.Thread
+	if thread.Provider != privateProvider || started.Provider != privateProvider || thread.CWD != privateWorkdir ||
+		started.CWD != privateWorkdir || thread.Parent != "" || thread.Ephemeral == nil || !*thread.Ephemeral ||
+		!sameJSON(started.ApprovalPolicy, []byte(`"never"`)) ||
+		!sameJSON(started.Sandbox, []byte(`{"type":"dangerFullAccess"}`)) {
+		return nil, errors.New("offline Codex did not verify the private thread and its outer sandbox profile")
+	}
+	settings, err := server.readIdleSettings(thread)
+	if err != nil || settings.model != profile.model || profile.effort != "" && settings.effort != profile.effort {
+		return nil, errors.New("offline Codex did not verify the private model and effort")
+	}
+	return &privateConversation{server: server, thread: thread, settings: settings}, nil
+}
+
 func (p policy) privateProfile(path string, d disclosureCheck) (privateProfile, error) {
 	if !slices.Contains(p.Router.Metrics, "privacy") {
 		return privateProfile{}, errors.New("enable privacy in router.metrics")

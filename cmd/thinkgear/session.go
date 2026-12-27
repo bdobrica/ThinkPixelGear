@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ type promptSession struct {
 	privateProblem            string
 	privateLock               string
 	privateGuard              *os.File
+	privateConversation       *privateConversation
 	sensitiveOnce             bool
 	pin                       modelPin
 	setupOrdinary             func(policy) error
@@ -57,6 +59,8 @@ type promptSession struct {
 
 func (s *promptSession) holdReason() string {
 	switch {
+	case s.privateConversation != nil:
+		return "Private mode is active. Use /privacy off to return to the ordinary session."
 	case s.privateRequested:
 		if s.privateProblem != "" {
 			return privateHold + " " + s.privateProblem + "."
@@ -74,7 +78,11 @@ func (s *promptSession) run(scanner *bufio.Scanner, out io.Writer) error {
 	if _, err := fmt.Fprintln(out, "Codex session. Enter /help for controls."); err != nil {
 		return err
 	}
-	if reason := s.holdReason(); reason != "" {
+	if s.privateConversation != nil {
+		if _, err := fmt.Fprintln(out, s.privateStatus()); err != nil {
+			return err
+		}
+	} else if reason := s.holdReason(); reason != "" {
 		if _, err := fmt.Fprintln(out, "Held locally. "+reason); err != nil {
 			return err
 		}
@@ -124,6 +132,9 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":
+		if s.privateConversation != nil {
+			return s.privateStatus(), false
+		}
 		if reason := s.holdReason(); reason != "" {
 			return "Held locally. " + reason, false
 		}
@@ -163,7 +174,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		return s.requestPrivacy(), false
 	case "/sensitive":
 		if s.privateRequested {
-			return "Held locally. " + privateHold, false
+			return "Held locally. " + s.holdReason(), false
 		}
 		if args != "" {
 			return "Use /sensitive without arguments.", false
@@ -176,7 +187,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 			return s.requestPrivacy(), false
 		}
 		if s.privateRequested {
-			return "Held locally. " + privateHold, false
+			return "Held locally. " + s.holdReason(), false
 		}
 		if len(fields) == 0 || len(fields) > 2 {
 			return "Use /model <low|medium|high|sensitive> [effort].", false
@@ -206,6 +217,9 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 
 func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Writer) error {
 	defer func() { s.historyGrant = historyGrant{} }()
+	if s.privateConversation != nil {
+		return s.submitPrivatePrompt(input, lines, out)
+	}
 	if !s.privateRequested && s.privateLock != "" {
 		if locked, err := privateLockPresent(s.privateLock); locked {
 			s.enterPrivacyHold()
@@ -347,12 +361,18 @@ func (s *promptSession) reloadPolicy() (policy, error) {
 }
 
 func (s *promptSession) requestPrivacy() string {
+	if s.privateConversation != nil {
+		return s.privateStatus()
+	}
 	s.enterPrivacyHold()
 	s.privateProblem = ""
 	if s.privateLock != "" {
 		if err := s.verifyPrivacyEntry(); err != nil {
 			s.privateProblem = err.Error()
 		}
+	}
+	if s.privateConversation != nil {
+		return s.privateStatus()
 	}
 	return "Held locally. " + s.holdReason()
 }
@@ -387,10 +407,16 @@ func (s *promptSession) verifyPrivacyEntry() error {
 	if err := setPrivacyLock(s.privateLock); err != nil {
 		return err
 	}
-	return checkPrivateRuntime(context.Background(), profile)
+	s.privateConversation, err = startPrivateRuntime(context.Background(), profile, d, filepath.Dir(s.privateLock))
+	return err
 }
 
 func (s *promptSession) resetPrivacy() string {
+	archive, err := s.closePrivate()
+	if err != nil {
+		s.privateProblem = err.Error()
+		return "Held locally. " + s.holdReason()
+	}
 	if s.privateLock != "" {
 		locked, err := privateLockPresent(s.privateLock)
 		if err != nil {
@@ -411,7 +437,58 @@ func (s *promptSession) resetPrivacy() string {
 	s.releasePrivacyGuard()
 	s.privateRequested = false
 	s.privateProblem = ""
+	if archive != "" {
+		return "Private request cleared. Encrypted workspace saved at " + terminalText(archive) + "."
+	}
 	return "Private request cleared."
+}
+
+func (s *promptSession) closePrivate() (string, error) {
+	if s.privateConversation == nil {
+		return "", nil
+	}
+	conversation := s.privateConversation
+	s.privateConversation = nil
+	return conversation.finish()
+}
+
+func (s *promptSession) privateStatus() string {
+	return "PRIVATE · Ollama · " + s.privateConversation.settings.model + " · " + privateWorkdir
+}
+
+func (s *promptSession) submitPrivatePrompt(input string, lines *promptInput, out io.Writer) error {
+	conversation := s.privateConversation
+	settings, err := conversation.server.readIdleSettings(conversation.thread)
+	if err != nil || settings != conversation.settings {
+		return s.holdAfterPrivateFailure(out)
+	}
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	params := turnStartParams{
+		ThreadID: conversation.thread.ID, Model: settings.model, Effort: settings.effort,
+		Input: [1]textInput{{Type: "text", Text: input}},
+	}
+	var approvals int
+	turn, err := conversation.server.runTurn(params, lines, out, interrupt, &approvals)
+	if err != nil {
+		return s.holdAfterPrivateFailure(out)
+	}
+	_, err = fmt.Fprintln(out, "Private turn "+turn.Status+".")
+	return err
+}
+
+func (s *promptSession) holdAfterPrivateFailure(out io.Writer) error {
+	archive, err := s.closePrivate()
+	s.privateProblem = "The private turn could not be verified"
+	message := "Held locally. " + s.holdReason()
+	if archive != "" {
+		message += " Encrypted workspace saved at " + terminalText(archive) + "."
+	} else if err != nil {
+		message += " The encrypted workspace could not be finalized."
+	}
+	_, err = fmt.Fprintln(out, message)
+	return err
 }
 
 func (s *promptSession) releasePrivacyGuard() {

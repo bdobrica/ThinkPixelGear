@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,5 +71,36 @@ func TestPrivacyLockPersistsWithoutGuard(t *testing.T) {
 	defer next.Close()
 	if err := clearPrivacyLock(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPrivateSnapshotLeavesCredentialsAndSymlinksOut(t *testing.T) {
+	dir := t.TempDir()
+	cwd := filepath.Join(dir, "repo")
+	for _, sub := range []string{".git", ".codex", "secrets"} {
+		if err := os.MkdirAll(filepath.Join(cwd, sub), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"cli.go", ".env", ".git/config", ".codex/config.toml", "secrets/log"} {
+		if err := os.WriteFile(filepath.Join(cwd, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(cwd, ".env"), filepath.Join(cwd, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	d, err := newDisclosureCheck(cwd, []string{"**/.env*", "**/secrets/**"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := snapshotPrivateCheckout(privateProfile{checkout: cwd}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(snapshot)
+	entries, err := os.ReadDir(snapshot)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "cli.go" {
+		t.Fatalf("snapshot contents = %v, %v", entries, err)
 	}
 }

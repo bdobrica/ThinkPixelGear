@@ -39,7 +39,7 @@ type textInput struct {
 type turnStartParams struct {
 	ThreadID string       `json:"threadId"`
 	Model    string       `json:"model"`
-	Effort   string       `json:"effort"`
+	Effort   string       `json:"effort,omitempty"`
 	Input    [1]textInput `json:"input"`
 }
 

@@ -29,7 +29,7 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear [--config FILE] config init|path|validate
 
 codex           Check ordinary slots and open a Codex session.
-codex --private Open the session with ordinary submissions held.
+codex --private Open a verified offline session or hold input.
 codex --single-request Submit the selection with the prompt in one request.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
@@ -150,6 +150,7 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 	}
 	defer session.closeOrdinary()
 	defer session.releasePrivacyGuard()
+	defer session.closePrivate()
 	if command == "codex --private" && lockErr == nil {
 		session.requestPrivacy()
 	} else if locked {

@@ -51,13 +51,25 @@ type decisionRecord struct {
 	OpenAICalls   int               `json:"openai_calls,omitempty"`
 	OpenAIElapsed time.Duration     `json:"openai_elapsed_ns,omitempty"`
 	Elapsed       time.Duration     `json:"elapsed_ns"`
+	Evaluation    *turnEvaluation   `json:"evaluation,omitempty"`
+}
+
+// Optional measurements for ordinary launcher turns. Absence preserves
+// the distinction between an older record and a measured zero.
+type turnEvaluation struct {
+	DecisionProvider string        `json:"decision_provider"`
+	DecisionTime     time.Duration `json:"decision_ns"`
+	Activity         *turnActivity `json:"activity,omitempty"`
+	Quota            quotaReading  `json:"quota,omitzero"`
 }
 
 type taskOutcome string
 
 const (
-	outcomeAccepted taskOutcome = "accepted"
-	outcomeStuck    taskOutcome = "stuck"
+	outcomeAccepted  taskOutcome = "accepted"
+	outcomeStuck     taskOutcome = "stuck"
+	outcomeCorrected taskOutcome = "corrected"
+	outcomeAbandoned taskOutcome = "abandoned"
 )
 
 func encodeDecisionRecord(record decisionRecord) ([]byte, error) {
@@ -71,8 +83,12 @@ func encodeDecisionRecord(record decisionRecord) ([]byte, error) {
 func decodeDecisionRecord(line []byte) (decisionRecord, error) {
 	var record decisionRecord
 	if err := json.Unmarshal(line, &record); err != nil || record.Version != decisionRecordVersion ||
-		record.Number < 1 || !historyLookupID.MatchString(record.id()) ||
-		record.Outcome != "" && record.Outcome != outcomeAccepted && record.Outcome != outcomeStuck {
+		record.Number < 1 || !historyLookupID.MatchString(record.id()) {
+		return decisionRecord{}, errHistoryFormat
+	}
+	switch record.Outcome {
+	case "", outcomeAccepted, outcomeStuck, outcomeCorrected, outcomeAbandoned:
+	default:
 		return decisionRecord{}, errHistoryFormat
 	}
 	return record, nil

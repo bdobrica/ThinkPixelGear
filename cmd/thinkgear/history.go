@@ -244,6 +244,9 @@ func clearDecisionHistory(out io.Writer) error {
 		if err := removeHistoryFile(path); err != nil {
 			return err
 		}
+		if err := clearOrdinaryBlocks(path); err != nil {
+			return err
+		}
 	}
 	_, err = fmt.Fprintln(out, "Cleared saved decision history for this checkout.")
 	return err

@@ -86,8 +86,16 @@ done
 	if err := runCommand("codex", filepath.Join(dir, "thinkgear.toml"), input, &out, &diagnostics); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(state, "thinkgear", "history")); !os.IsNotExist(err) {
-		t.Fatal("held prompts accessed decision history")
+	journal, err := currentDecisionHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(journal); !os.IsNotExist(err) {
+		t.Fatal("held prompts created decision records")
+	}
+	disclosure, preflight, err := readOrdinaryBlocks(journal)
+	if err != nil || disclosure != 6 || preflight != 7 {
+		t.Fatalf("ordinary hold counts: %d disclosure, %d preflight: %v", disclosure, preflight, err)
 	}
 	for message, count := range map[string]int{
 		"Ordinary session. No Codex thread or turn is active.":                         1,

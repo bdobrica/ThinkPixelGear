@@ -28,6 +28,32 @@ type selectionStats struct {
 	outcomes map[taskOutcome]turnStats
 }
 
+func (s *selectionStats) add(record decisionRecord, turn turnStats) error {
+	if turn.tokens > math.MaxUint64-s.total.tokens {
+		return errHistoryFormat
+	}
+	if s.outcomes == nil {
+		s.outcomes = make(map[taskOutcome]turnStats)
+	}
+	s.total.add(turn)
+	outcome := s.outcomes[record.Outcome]
+	outcome.add(turn)
+	s.outcomes[record.Outcome] = outcome
+	return nil
+}
+
+func (s *selectionStats) perAccepted() (accepted int, elapsed, tokens string) {
+	accepted = s.outcomes[outcomeAccepted].turns
+	elapsed, tokens = "unknown", "unknown"
+	if accepted > 0 {
+		elapsed = fmt.Sprintf("%.3f", s.total.seconds/float64(accepted))
+		if s.total.usageReports == s.total.turns {
+			tokens = fmt.Sprintf("%.1f", float64(s.total.tokens)/float64(accepted))
+		}
+	}
+	return
+}
+
 func printDecisionStats(out io.Writer) error {
 	path, err := currentDecisionHistory()
 	if err != nil {
@@ -37,8 +63,13 @@ func printDecisionStats(out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	disclosure, preflight, err := readOrdinaryBlocks(path)
+	if err != nil {
+		return err
+	}
 	sources := []string{"automatic", "pin", "topic", "one-shot", "unknown"}
 	groups := make(map[string]*selectionStats)
+	var records []decisionRecord
 	for _, line := range lines {
 		record, err := decodeDecisionRecord(line)
 		if err != nil {
@@ -54,6 +85,12 @@ func printDecisionStats(out io.Writer) error {
 		if record.Slot == "private" {
 			continue
 		}
+		records = append(records, record)
+	}
+	comparison := make(map[string]*comparisonStats)
+	fixed := fixedPinSessions(records)
+	prior := make(map[string]decisionRecord)
+	for _, record := range records {
 		if record.Elapsed < 0 {
 			return errHistoryFormat
 		}
@@ -61,7 +98,7 @@ func printDecisionStats(out io.Writer) error {
 		if record.Task != nil && record.Task.Correction {
 			turn.corrections = 1
 		}
-		if u := record.Usage; u != nil && u.Cached >= 0 && u.Cached <= u.Input && u.Output >= 0 {
+		if u := record.Usage; validTurnUsage(u) {
 			turn.usageReports = 1
 			turn.tokens = uint64(u.Input) + uint64(u.Output)
 		}
@@ -72,20 +109,26 @@ func printDecisionStats(out io.Writer) error {
 		}
 		group := groups[source]
 		if group == nil {
-			group = &selectionStats{outcomes: make(map[taskOutcome]turnStats)}
+			group = &selectionStats{}
 			groups[source] = group
 		}
-		if turn.tokens > math.MaxUint64-group.total.tokens {
-			return errHistoryFormat
+		if err := group.add(record, turn); err != nil {
+			return err
 		}
-		group.total.add(turn)
-		outcome := group.outcomes[record.Outcome]
-		outcome.add(turn)
-		group.outcomes[record.Outcome] = outcome
+		cohort := comparisonGroup(record, fixed[record.Session])
+		if comparison[cohort] == nil {
+			comparison[cohort] = &comparisonStats{}
+		}
+		if err := comparison[cohort].add(record, prior[record.Session], turn); err != nil {
+			return err
+		}
+		prior[record.Session] = record
 	}
 	if len(groups) == 0 {
-		_, err := fmt.Fprintln(out, "No saved ordinary turns for this checkout.")
-		return err
+		if _, err := fmt.Fprintln(out, "No saved ordinary turns for this checkout."); err != nil || disclosure+preflight == 0 {
+			return err
+		}
+		return printOrdinaryBlocks(out, disclosure, preflight)
 	}
 
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -96,7 +139,7 @@ func printDecisionStats(out io.Writer) error {
 		if group == nil {
 			continue
 		}
-		for _, label := range []taskOutcome{outcomeAccepted, outcomeStuck, ""} {
+		for _, label := range []taskOutcome{outcomeAccepted, outcomeCorrected, outcomeStuck, outcomeAbandoned, ""} {
 			stats := group.outcomes[label]
 			tokens := "unknown"
 			if stats.usageReports > 0 {
@@ -113,15 +156,19 @@ func printDecisionStats(out io.Writer) error {
 		if group == nil {
 			continue
 		}
-		accepted := group.outcomes[outcomeAccepted].turns
-		elapsed, tokens := "unknown", "unknown"
-		if accepted > 0 {
-			elapsed = fmt.Sprintf("%.3f", group.total.seconds/float64(accepted))
-			if group.total.usageReports == group.total.turns {
-				tokens = fmt.Sprintf("%.1f", float64(group.total.tokens)/float64(accepted))
-			}
-		}
+		accepted, elapsed, tokens := group.perAccepted()
 		fmt.Fprintf(table, "%s\t%d\t%s\t%s\n", source, accepted, elapsed, tokens)
 	}
+	printStatsComparison(table, comparison)
+	_ = printOrdinaryBlocks(table, disclosure, preflight)
 	return table.Flush()
+}
+
+func validTurnUsage(u *turnUsage) bool {
+	return u != nil && u.Cached >= 0 && u.Cached <= u.Input && u.Output >= 0
+}
+
+func printOrdinaryBlocks(out io.Writer, disclosure, preflight int) error {
+	_, err := fmt.Fprintf(out, "\nRetained blocked ordinary requests · %d (disclosure %d, preflight %d)\n", disclosure+preflight, disclosure, preflight)
+	return err
 }

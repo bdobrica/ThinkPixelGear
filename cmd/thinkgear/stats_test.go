@@ -115,3 +115,92 @@ func TestStatsReadsOrdinaryCheckoutHistory(t *testing.T) {
 		t.Fatalf("unsupported history result (%d): %s %s", code, &out, &diagnostics)
 	}
 }
+
+func TestStatsComparesMeasuredBaselines(t *testing.T) {
+	temp := t.TempDir()
+	repo := filepath.Join(temp, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(temp, "state"))
+	t.Setenv("PATH", temp)
+	journal, err := currentDecisionHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	percent := 43
+	local, routed, low, medium, high, mixed := rand.Text(), rand.Text(), rand.Text(), rand.Text(), rand.Text(), rand.Text()
+	measure := func(provider string) *turnEvaluation {
+		return &turnEvaluation{DecisionProvider: provider, DecisionTime: 50 * time.Millisecond, Activity: &turnActivity{}}
+	}
+	m1 := decisionSettings{Provider: "DO_NOT_PRINT_PROVIDER", Model: "DO_NOT_PRINT_MODEL"}
+	m2 := decisionSettings{Provider: m1.Provider, Model: "other"}
+	usage := &turnUsage{Input: 200, Cached: 80, Output: 20}
+	records := []decisionRecord{
+		{Session: local, Number: 1, Source: "automatic", Slot: "low", Outcome: outcomeCorrected, Requested: m1, Usage: usage,
+			Evaluation: &turnEvaluation{DecisionProvider: "local", DecisionTime: 30 * time.Millisecond, Activity: &turnActivity{Retries: 2, Tools: 3}}},
+		{Session: low, Number: 1, Source: "pin", Slot: "low", Outcome: outcomeAccepted, Usage: usage, Evaluation: measure("local")},
+		{Session: local, Number: 2, Source: "automatic", Slot: "high", Outcome: outcomeAccepted, Requested: m2, Usage: &turnUsage{},
+			Evaluation: &turnEvaluation{DecisionProvider: "local", DecisionTime: 70 * time.Millisecond, Activity: &turnActivity{Tools: 2}},
+			Task:       &taskAdjustment{Correction: true}},
+		{Session: local, Number: 4, Source: "automatic", Slot: "low", Requested: m1, Dispatch: "delivery_unknown", Evaluation: measure("local")},
+		{Session: medium, Number: 1, Source: "pin", Slot: "medium", Outcome: outcomeAbandoned, Evaluation: measure("local")},
+		{Session: high, Number: 1, Source: "pin", Slot: "high", Outcome: outcomeAccepted, Usage: usage}, // Legacy pin.
+		{Session: mixed, Number: 1, Source: "pin", Slot: "low", Outcome: outcomeAccepted, Usage: usage, Evaluation: measure("local")},
+		{Session: mixed, Number: 2, Source: "topic", Slot: "sensitive", Outcome: outcomeAccepted, Usage: usage, Evaluation: measure("jev")},
+		{Session: routed, Number: 1, Source: "automatic", Slot: "medium", Outcome: outcomeAccepted, JevCalls: 2, OpenAICalls: 1, Usage: usage,
+			Evaluation: &turnEvaluation{DecisionProvider: "jev", DecisionTime: 50 * time.Millisecond, Activity: &turnActivity{},
+				Quota: quotaReading{Primary: &quotaWindow{UsedPercent: &percent, Minutes: 300}}}},
+		{Session: routed, Number: 2, Source: "automatic", Slot: "sensitive", Dispatch: shadowDispatch, Evaluation: measure("jev")},
+		{Session: local, Number: 5, Source: "automatic", Slot: "private", Evaluation: measure("local")},
+	}
+	for _, record := range records {
+		record.Version, record.Elapsed = decisionRecordVersion, 2*time.Second
+		if record.Dispatch == "" {
+			record.Dispatch = "finished"
+		}
+		if err := saveDecisionHistory(journal, record, 20); errors.Is(err, errHistoryPlatform) {
+			t.Skip(err)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, reason := range []ordinaryBlock{blockPreflight, blockDisclosure, blockDisclosure} {
+		if err := saveOrdinaryBlock(journal, reason, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, diagnostics bytes.Buffer
+	if code := run([]string{"stats"}, &out, &diagnostics); code != 0 || diagnostics.Len() != 0 {
+		t.Fatalf("stats failed (%d): %s", code, &diagnostics)
+	}
+	rows := strings.Join(strings.Fields(out.String()), " ")
+	for _, want := range []string{
+		"Always-low 1 1 0 0 0 0 2.000 220.0",
+		"Always-medium 1 0 0 0 1 0 unknown unknown",
+		"Always-high 1 1 0 0 0 0 2.000 220.0",
+		"Local-only routing 3 1 1 0 0 1 6.000 unknown",
+		"Local-only routing 50.0 (3/3) 1/1 1/2 80 0 2 5 2/3 2 (4.000)",
+		"Routed (semantic policy) 1 1 0 0 0 0 2.000 220.0",
+		"Routed (semantic policy) 50.0 (1/1) unknown 1/1 80 3 0 0 1/1 0 (0.000)",
+		"Routed (semantic policy) 43% / 300 min unknown",
+		"Fourth slot 1 1 0 0 0 0 2.000 220.0",
+		"Other ordinary 1 1 0 0 0 0 2.000 220.0",
+		"Retained blocked ordinary requests · 2 (disclosure 2, preflight 0)",
+	} {
+		if !strings.Contains(rows, want) {
+			t.Errorf("missing row %q in:\n%s", want, &out)
+		}
+	}
+	if strings.Contains(rows, "DO_NOT_PRINT") {
+		t.Fatal("stats echoed a saved model or provider identifier")
+	}
+	if err := clearDecisionHistory(&out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := printDecisionStats(&out); err != nil || out.String() != "No saved ordinary turns for this checkout.\n" {
+		t.Fatalf("stats after clearing the journal: %s (%v)", &out, err)
+	}
+}

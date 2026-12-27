@@ -22,6 +22,8 @@ type hostTurn struct {
 	usageAt    time.Time
 	compacted  bool
 	rerouted   bool
+	activity   *turnActivity
+	quota      quotaReading
 }
 
 type modelReroute struct {
@@ -73,6 +75,11 @@ type liveTurn struct {
 	interruptID     string
 	private         bool
 	onMessage       func(string)
+	measure         bool
+	toolItems       map[string]struct{}
+	toolOverflow    bool
+	retries         int
+	quota           quotaReading
 }
 
 type turnOptions struct {
@@ -80,6 +87,7 @@ type turnOptions struct {
 	onMessage     func(string)
 	approvedNote  string
 	usageBaseline *int64
+	measure       bool
 }
 
 func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int, opts turnOptions) (hostTurn, error) {
@@ -104,6 +112,7 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 		server: s, threadID: params.ThreadID, out: out, approvalNumber: approvalNumber,
 		streamed: make(map[string]bool), fileChanges: make(map[string]json.RawMessage),
 		private: opts.private, onMessage: opts.onMessage, usageTotal: opts.usageBaseline,
+		measure: opts.measure && !opts.private && opts.approvedNote == "",
 	}
 	queued, err := turn.waitForStart(requestID, interrupt)
 	if err != nil {
@@ -112,11 +121,14 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 	status, err := turn.waitForCompletion(queued, in, interrupt)
 	result := hostTurn{
 		ID: turn.id, Status: status, reroute: turn.reroute, usage: turn.usage,
-		usageTotal: turn.usageTotal, usageAt: turn.usageAt, compacted: turn.compacted, rerouted: turn.rerouted,
+		usageTotal: turn.usageTotal, usageAt: turn.usageAt, compacted: turn.compacted, rerouted: turn.rerouted, quota: turn.quota,
 	}
 	if err != nil {
 		_ = turn.breakLine()
 		return result, fmt.Errorf("Codex turn outcome unknown: %w", err)
+	}
+	if turn.measure && !turn.toolOverflow {
+		result.activity = &turnActivity{Retries: turn.retries, Tools: len(turn.toolItems)}
 	}
 	return result, nil
 }
@@ -137,6 +149,9 @@ func (t *liveTurn) waitForStart(requestID string, interrupt <-chan os.Signal) ([
 				return nil, errors.New("lost the App Server connection before turn/start reply")
 			}
 			msg := read.message
+			if t.observeQuota(msg) {
+				continue
+			}
 			if msg.Method != "" {
 				var event struct {
 					ThreadID string `json:"threadId"`
@@ -235,6 +250,9 @@ func (t *liveTurn) requestInterrupt() error {
 }
 
 func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
+	if t.observeQuota(msg) {
+		return "", nil
+	}
 	if msg.Method == "" {
 		if t.server.discardLateReply(msg.ID) {
 			return "", nil
@@ -280,6 +298,15 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		return "", nil
 	}
 	switch msg.Method {
+	case "error":
+		if t.measure {
+			var retry struct {
+				WillRetry bool `json:"willRetry"`
+			}
+			if json.Unmarshal(msg.Params, &retry) == nil && retry.WillRetry {
+				t.retries++
+			}
+		}
 	case "thread/compacted":
 		t.markCompaction()
 	case "model/rerouted":
@@ -305,6 +332,7 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 			return "", err
 		}
 	case "item/completed":
+		t.observeTool(event.Item.ID, event.Item.Type)
 		delete(t.fileChanges, event.Item.ID)
 		if event.Item.Type == "contextCompaction" {
 			t.markCompaction()

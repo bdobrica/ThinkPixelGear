@@ -64,12 +64,18 @@ while IFS= read -r line; do
         turn=$((turn+1))
         case "$turn" in
           1)
+            printf '%s\n' '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":28,"windowDurationMins":300},"credits":{"balance":"PRIVATE_QUOTA_DETAIL"}}}}'
             printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"message-1","delta":"Streamed "}}'
             printf '%s\n' '{"method":"model/rerouted","params":{"threadId":"fixture-thread","turnId":"turn-1","fromModel":"gpt-6-luna","toModel":"gpt-6.2-sol","reason":"highRiskCyberActivity"}}'
             printf '{"id":%s,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}\n' "$id"
             printf '%s\n' '{"method":"turn/completed","params":{"threadId":"foreign-thread","turn":{"id":"turn-1","status":"completed"}}}'
             printf '%s\n' '{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"id":"stale-turn","status":"completed"}}}'
             printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"stale-turn","itemId":"old","delta":"FOREIGN OUTPUT"}}'
+            printf '%s\n' '{"method":"error","params":{"threadId":"fixture-thread","turnId":"turn-1","willRetry":true,"error":{"message":"RETRY_MESSAGE_MARKER"}}}'
+            printf '%s\n' '{"method":"error","params":{"threadId":"fixture-thread","turnId":"stale-turn","willRetry":true}}'
+            printf '%s\n' '{"method":"error","params":{"threadId":"fixture-thread","turnId":"turn-1","willRetry":false}}'
+            printf '%s\n' '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","secondary":{"usedPercent":0,"windowDurationMins":10080}}}}'
+            printf '%s\n' '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"OTHER_QUOTA_MARKER","primary":{"usedPercent":90}}}}'
             printf '%s\n' '{"id":"cmd","method":"item/commandExecution/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"cmd","cwd":"/sample/repo","command":"printf one","availableDecisions":["accept","decline","cancel"]}}'
             ;;
           2)
@@ -88,6 +94,7 @@ while IFS= read -r line; do
       *'"id":"cmd"'*)
         printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":10,"cachedInputTokens":0,"outputTokens":2}}}}'
         printf '%s\n' '{"method":"serverRequest/resolved","params":{"threadId":"fixture-thread","requestId":"cmd"}}'
+        printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"cmd","type":"commandExecution"}}}'
         printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"cmd","type":"commandExecution"}}}'
         printf '%s\n' '{"method":"item/started","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"patch","type":"fileChange","changes":[{"path":"README.md","kind":{"type":"update"},"diff":"-10\n+30"}]}}}'
         printf '%s\n' '{"id":43,"method":"item/fileChange/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"patch"}}'
@@ -149,7 +156,7 @@ done
 			}
 			const first = "  Change the documented flag from 10 to 30.  "
 			const second = "Investigate why that flag is ignored. The cause is still unknown."
-			firstTurn := strings.NewReader(first + "\n/approve 1\n/approve 1\n/decline 2\n/stuck\n/ok\n/ok\n/why\n")
+			firstTurn := strings.NewReader(first + "\n/approve 1\n/approve 1\n/decline 2\n/corrected\n/abandon\n/stuck\n/ok\n/ok\n/why\n")
 			secondTurn := second + "\n/cancel\n/status\n/why\n/stuck\n/why\n/exit\n"
 			input := io.MultiReader(firstTurn, strings.NewReader(secondTurn))
 			model, effort := "gpt-6.2-astra", "high"
@@ -253,7 +260,7 @@ done
 				if _, err := os.Stat(historyDir); !os.IsNotExist(err) || strings.Contains(out.String(), "Saved as") {
 					t.Fatal("disabled history was accessed")
 				}
-				if strings.Count(out.String(), "No recorded ordinary result to tag") != 4 {
+				if strings.Count(out.String(), "No recorded ordinary result to tag") != 6 {
 					t.Fatal("tag controls accepted an unsaved decision")
 				}
 			case "unavailable":
@@ -272,7 +279,8 @@ done
 				if err != nil || len(lines) != 2 {
 					t.Fatalf("expected one record per turn, got %d: %v", len(lines), err)
 				}
-				for _, marker := range []string{first, second, "Streamed", "printf one", "README.md", "highRiskCyberActivity"} {
+				for _, marker := range []string{first, second, "Streamed", "printf one", "README.md", "highRiskCyberActivity",
+					"PRIVATE_QUOTA_DETAIL", "OTHER_QUOTA_MARKER", "RETRY_MESSAGE_MARKER"} {
 					if bytes.Contains(bytes.Join(lines, nil), []byte(marker)) {
 						t.Errorf("journal contains %q", marker)
 					}
@@ -295,6 +303,20 @@ done
 				if trial.command == "codex" && (firstRecord.Configured == nil || *firstRecord.Configured != firstRecord.Requested) ||
 					trial.command == "codex --single-request" && firstRecord.Configured != nil {
 					t.Fatalf("incorrect settings evidence: %+v", firstRecord.Configured)
+				}
+				m := firstRecord.Evaluation
+				if m == nil || m.DecisionTime <= 0 || m.DecisionTime > firstRecord.Elapsed || m.DecisionProvider != "local" ||
+					m.Activity == nil || *m.Activity != (turnActivity{Retries: 1, Tools: 2}) ||
+					formatQuota(m.Quota.Primary) != "28% / 300 min" || formatQuota(m.Quota.Secondary) != "0% / 10080 min" {
+					t.Fatalf("missing ordinary measurement: %+v", m)
+				}
+				if !strings.Contains(out.String(), "as corrected.") || !strings.Contains(out.String(), "as abandoned.") {
+					t.Fatal("new outcome tags were not applied")
+				}
+				secondRecord, err := readDecisionRecord(journal, "t2")
+				if err != nil || secondRecord.Evaluation == nil || secondRecord.Evaluation.Quota != (quotaReading{}) ||
+					secondRecord.Evaluation.Activity == nil || *secondRecord.Evaluation.Activity != (turnActivity{}) {
+					t.Fatal("measurements crossed turn boundaries")
 				}
 				saved.Reset()
 				if code := run([]string{"--config", path, "explain", firstRecord.id()}, &saved, &diagnostics); code != 0 ||

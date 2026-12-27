@@ -158,7 +158,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/resume <saved-session-id>, /task reset, /ok, /stuck\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
+		return "/status, /why, /help, /exit\n/resume <saved-session-id>, /task reset, /ok, /stuck, /corrected, /abandon\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":
@@ -195,13 +195,18 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 			return s.lastDecision.explain(), false
 		}
 		return "No routing decision yet.", false
-	case "/ok", "/stuck":
+	case "/ok", "/stuck", "/corrected", "/abandon":
 		if args != "" {
-			return "Use /ok or /stuck without arguments.", false
+			return "Use /ok, /stuck, /corrected or /abandon without arguments.", false
 		}
 		outcome := outcomeAccepted
-		if strings.EqualFold(command, "/stuck") {
+		switch strings.ToLower(command) {
+		case "/stuck":
 			outcome = outcomeStuck
+		case "/corrected":
+			outcome = outcomeCorrected
+		case "/abandon":
+			outcome = outcomeAbandoned
 		}
 		return s.tagOutcome(outcome), false
 	case "/resume":
@@ -295,7 +300,7 @@ func (s *promptSession) tagOutcome(outcome taskOutcome) string {
 	d.outcome = outcome
 	if s.task.hasPriorTurn {
 		s.task.pressure = taskPressure{}
-		if outcome == outcomeStuck {
+		if outcome == outcomeStuck || outcome == outcomeCorrected {
 			pressure := s.pressureBeforeOutcome
 			if pressure.Failures < pressure.Attempts {
 				pressure.Failures++
@@ -329,6 +334,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	s.sensitiveOnce = false
 	var current policy
+	block := blockPreflight
 	if !s.privateRequested {
 		var err error
 		current, err = s.reloadPolicy()
@@ -345,6 +351,9 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	if reason == "" {
 		reason = s.disclosure.checkPrompt(input)
+		if reason != "" {
+			block = blockDisclosure
+		}
 	}
 	if reason == "" && pin.slot == "sensitive" && current.rubrics.topic == nil {
 		reason = sensitiveHold + " Enable the sensitive metric in the policy."
@@ -353,8 +362,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 		reason = "The checkout's protected paths or history policy changed. Start a fresh session."
 	}
 	if reason != "" {
-		_, err := fmt.Fprintln(out, "Held locally. "+reason)
-		return err
+		return s.printOrdinaryHold(out, current, "Held locally. "+reason, block, false)
 	}
 	if err := s.setupOrdinary(current); err != nil {
 		return err
@@ -379,12 +387,14 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 		s.applyCacheRetention(&recommendation, current.Switching, time.Now())
 	}
 	s.lastDecision = recommendation
+	decisionTime := time.Since(start)
 	s.nextDecisionID++
 	decision := &s.lastDecision
 	decision.id = s.nextDecisionID
 	previous := s.thread
 	submitted := false
-	if s.recordHistory && current.Inspection.HistoryTurns > 0 && trackTask {
+	measure := s.recordHistory && current.Inspection.HistoryTurns > 0 && trackTask
+	if measure {
 		if s.historySession == "" {
 			s.historySession = rand.Text()
 		}
@@ -401,6 +411,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 					catalog = s.providerCatalogs[decision.provider]
 				}
 				record := makeDecisionRecord(current, *decision, s.historySession, previous.Provider, catalog, time.Since(start))
+				record.Evaluation = &turnEvaluation{current.Router.DecisionProvider, decisionTime, decision.turn.activity, decision.turn.quota}
 				err = saveDecisionHistory(path, record, current.Inspection.HistoryTurns)
 			}
 			if err != nil {
@@ -414,8 +425,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	if reason != "" {
 		decision.dispatch = "Held locally. " + reason
-		_, err := fmt.Fprintln(out, decision.dispatch)
-		return err
+		return s.printOrdinaryHold(out, current, decision.dispatch, blockPreflight, !trackTask)
 	}
 	if decision.fallback != "" {
 		if _, err := fmt.Fprintln(out, decision.fallback+" Using the ordinary candidate."); err != nil {
@@ -448,8 +458,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	if err != nil {
 		decision.dispatch = "Held locally. " + err.Error() + "."
-		_, err := fmt.Fprintln(out, decision.dispatch)
-		return err
+		return s.printOrdinaryHold(out, current, decision.dispatch, blockPreflight, !trackTask)
 	}
 	if decision.providerChange != "" {
 		if _, err := fmt.Fprintln(out, decision.providerChange); err != nil {
@@ -469,7 +478,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 		}
 	}
 	turnStart := time.Now()
-	options := turnOptions{approvedNote: note}
+	options := turnOptions{approvedNote: note, measure: measure}
 	if trackTask {
 		options.usageBaseline = s.thread.usageTotal
 	}

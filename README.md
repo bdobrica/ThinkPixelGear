@@ -102,6 +102,8 @@ Enter `/ok` to mark your latest recorded result accepted or `/stuck` to mark it 
 
 With the bundled policy, two `/stuck` results on the same task raise the complexity and reasoning floors for its next follow-up. Explicit corrections such as “That approach didn’t work” can raise reasoning on their own. Progress cues such as “We confirmed the cause” reduce the failure and correction signals. Use `/ok` or `/task reset` to clear the task counters. `/status` shows session age, time spent in ordinary turns and time spent on the current task. Time raises effort only when the current task has a tagged failure. See the [escalation settings](PLAN.md#session-and-switching-policy).
 
+On a same-task follow-up near a slot boundary, ThinkPixelGear can keep the previous model and choose a fresh effort from its ladder. By default this requires at least 16,000 cached input tokens reported by Codex less than five minutes ago. `/why` and `thinkgear explain` show the score-based slot and why the cache rule kept or skipped the previous model. Set `downgrade_margin = 0` under `[switching]` to disable retention.
+
 ## Add Jev
 
 Jev can score eligible rules with complexity and reasoning alone. For direct TypeSafe access, obtain a key from the [TypeSafe console](https://console.typesafe.ai) and provide `TYPESAFE_API_KEY` in the launcher's environment.

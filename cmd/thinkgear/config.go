@@ -79,12 +79,8 @@ type policy struct {
 		HistoryTurns int `toml:"history_turns"`
 	} `toml:"inspection"`
 	Escalation escalationPolicy `toml:"escalation"`
-	Switching  struct {
-		MinimumCachedTokens  int     `toml:"minimum_cached_tokens"`
-		DowngradeMargin      float64 `toml:"downgrade_margin"`
-		CrossProviderHistory string  `toml:"cross_provider_history"`
-	} `toml:"switching"`
-	Privacy struct {
+	Switching  switchingPolicy  `toml:"switching"`
+	Privacy    struct {
 		OnExit           string `toml:"on_exit"`
 		OllamaModels     string `toml:"ollama_models"`
 		ArchiveRecipient string `toml:"archive_recipient"`
@@ -172,7 +168,7 @@ func decodePolicy(data []byte) (policy, error) {
 	p.Router.DecisionProvider = "local"
 	p.Router.DecisionTimeoutMS = 1000
 	p.Inspection.HistoryTurns = 100
-	p.Switching.CrossProviderHistory = "fresh"
+	p.Switching = switchingPolicy{MinimumCachedTokens: 16000, DowngradeMargin: 0.15, CrossProviderHistory: "fresh"}
 	p.Escalation = escalationPolicy{
 		FailedAttempts: 2, MinimumComplexity: 0.75, MinimumReasoning: 0.80,
 		Corrections: 2, CorrectionFloor: 0.75, ActiveHours: 6, ActiveFloor: 0.70, DecayPerProgress: 1,
@@ -205,6 +201,9 @@ func decodePolicy(data []byte) (policy, error) {
 	}
 	if !slices.Contains([]string{"fresh", "fork"}, p.Switching.CrossProviderHistory) {
 		return p, errors.New("switching.cross_provider_history must be fresh or fork")
+	}
+	if p.Switching.MinimumCachedTokens < 0 {
+		return p, errors.New("switching.minimum_cached_tokens must be nonnegative")
 	}
 	if p.Router.Metrics == nil {
 		p.Router.Metrics = []string{"complexity", "reasoning"}

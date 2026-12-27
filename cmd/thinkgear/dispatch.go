@@ -16,6 +16,7 @@ type codexThread struct {
 	Environments  json.RawMessage `json:"environments"`
 	Collaboration json.RawMessage `json:"collaborationMode"`
 	lastTurnID    string
+	usageTotal    *int64
 	Status        struct {
 		Type string `json:"type"`
 	} `json:"status"`
@@ -38,6 +39,9 @@ func (s *appServer) openThread(method string, params map[string]any) (openedThre
 	}
 	if !validBindingValue(thread.ID) || !validBindingValue(thread.Provider) || thread.Status.Type != "idle" {
 		return openedThread{}, errors.New(method + ": Codex did not return an idle thread with a provider")
+	}
+	if method == "thread/start" {
+		result.Thread.usageTotal = new(int64)
 	}
 	return result, nil
 }

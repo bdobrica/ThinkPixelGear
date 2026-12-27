@@ -69,6 +69,13 @@ func printTree(out io.Writer, explicitPath string) error {
 	e := p.Escalation
 	fmt.Fprintf(table, "Task escalation · %d tagged failures floor C=%g R=%g · %d corrections floor R=%g\n", e.FailedAttempts, e.MinimumComplexity, e.MinimumReasoning, e.Corrections, e.CorrectionFloor)
 	fmt.Fprintf(table, "  %g active hours with failures floor R=%g · progress decays each counter by %d\n", e.ActiveHours, e.ActiveFloor, e.DecayPerProgress)
+	switching := p.Switching
+	if switching.MinimumCachedTokens == 0 || switching.DowngradeMargin == 0 {
+		fmt.Fprintln(table, "cache_retention · disabled by policy")
+	} else {
+		fmt.Fprintf(table, "cache_retention · same-task adjacent downgrade within %g of its cut · at least %d cached input tokens under %s old\n",
+			switching.DowngradeMargin, switching.MinimumCachedTokens, cacheMaxAge)
+	}
 	for i, binding := range p.Models.inOrder() {
 		printTreeBinding(table, ordinarySlots[i], *binding)
 	}
@@ -189,6 +196,19 @@ func (d routeDecision) explain() string {
 			fmt.Fprintf(&out, "\n  S=%g (%s) < %g", *score, d.topicResult.id, *d.topicThreshold)
 		default:
 			fmt.Fprintf(&out, "\n  S=%g (%s) >= %g", *score, d.topicResult.id, *d.topicThreshold)
+		}
+	}
+	if a := d.cacheAdjustment; a != nil {
+		fmt.Fprintf(&out, "\n  cache_retention · %s", a.Reason)
+		if a.PreviousSlot != "" {
+			fmt.Fprintf(&out, " · previous %s", a.PreviousSlot)
+		}
+		if a.Boundary > 0 {
+			fmt.Fprintf(&out, " · cut %g · margin %g", a.Boundary, a.Margin)
+		}
+		if reading := a.Reading; reading != nil {
+			fmt.Fprintf(&out, " · %d cached input tokens (minimum %d) · age %s (limit %s) · %s",
+				reading.Tokens, a.Minimum, reading.Age.Truncate(time.Millisecond), a.MaxAge, reading.Source)
 		}
 	}
 	fmt.Fprintf(&out, "\n  Selection source · %s", d.selectionSource)

@@ -39,6 +39,7 @@ type decisionRecord struct {
 	TurnStatus    string            `json:"turn_status,omitempty"`
 	Outcome       taskOutcome       `json:"outcome,omitempty"`
 	Task          *taskAdjustment   `json:"task_escalation,omitempty"`
+	Cache         *cacheAdjustment  `json:"cache_retention,omitempty"`
 	Reroute       *modelReroute     `json:"observed_reroute,omitempty"`
 	Usage         *turnUsage        `json:"usage,omitempty"`
 	EffortIndex   int               `json:"effort_index"`
@@ -134,7 +135,8 @@ func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog
 		Dispatch:  d.recordedDispatch, SettingsCheck: d.settingsStatus, HistoryMode: d.providerHistoryMode,
 		TurnStatus: d.turn.Status, Usage: d.turn.usage, EffortIndex: d.effortIndex, EffortCount: d.effortCount,
 		EffortPinned: d.effortPinned, JevCalls: d.classifierCalls, JevElapsed: d.classifierTime, Elapsed: elapsed,
-		Task: d.taskAdjustment,
+		Task:  d.taskAdjustment,
+		Cache: d.cacheAdjustment,
 	}
 	if d.providerHistoryMode != "" {
 		record.ProviderFrom = historyIdentifier(from)
@@ -210,9 +212,10 @@ func (r decisionRecord) decision() routeDecision {
 		cuts: r.Policy.Cuts, totals: r.Totals, weight: r.Weight, scores: r.Scores, ordinarySlot: r.OrdinarySlot,
 		selectionSource: r.Source, topicThreshold: r.Policy.TopicThreshold, effortIndex: r.EffortIndex,
 		effortCount: r.EffortCount, effortPinned: r.EffortPinned, classifierCalls: r.JevCalls, classifierTime: r.JevElapsed,
-		turn:           hostTurn{ID: valueOrUnknown(r.TurnID), Status: r.TurnStatus, usage: r.Usage},
-		outcome:        r.Outcome,
-		taskAdjustment: r.Task,
+		turn:            hostTurn{ID: valueOrUnknown(r.TurnID), Status: r.TurnStatus, usage: r.Usage},
+		outcome:         r.Outcome,
+		taskAdjustment:  r.Task,
+		cacheAdjustment: r.Cache,
 	}
 	d.fallback = r.Fallback
 	if r.Configured != nil {

@@ -163,6 +163,7 @@ func (s *promptSession) resetTask() string {
 	}
 	s.task = taskState{}
 	s.pressureBeforeOutcome = taskPressure{}
+	s.cacheObservation = cacheObservation{}
 	if err := s.saveCheckpointTask(); err != nil {
 		return "Task reset in this session. Could not save the reset."
 	}

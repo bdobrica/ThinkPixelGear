@@ -14,10 +14,14 @@ import (
 var errTurnCanceledBeforeSend = errors.New("Canceled before submission.")
 
 type hostTurn struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	reroute modelReroute
-	usage   *turnUsage
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	reroute    modelReroute
+	usage      *turnUsage
+	usageTotal *int64
+	usageAt    time.Time
+	compacted  bool
+	rerouted   bool
 }
 
 type modelReroute struct {
@@ -55,6 +59,11 @@ type liveTurn struct {
 	threadID, id    string
 	reroute         modelReroute
 	usage           *turnUsage
+	usageTotal      *int64
+	usageBaseline   *int64
+	usageAt         time.Time
+	compacted       bool
+	rerouted        bool
 	out             io.Writer
 	approvalNumber  *int
 	approvals       []turnApproval
@@ -68,9 +77,10 @@ type liveTurn struct {
 }
 
 type turnOptions struct {
-	private      bool
-	onMessage    func(string)
-	approvedNote string
+	private       bool
+	onMessage     func(string)
+	approvedNote  string
+	usageBaseline *int64
 }
 
 func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writer, interrupt <-chan os.Signal, approvalNumber *int, opts turnOptions) (hostTurn, error) {
@@ -94,14 +104,17 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 	turn := liveTurn{
 		server: s, threadID: params.ThreadID, out: out, approvalNumber: approvalNumber,
 		streamed: make(map[string]bool), fileChanges: make(map[string]json.RawMessage),
-		private: opts.private, onMessage: opts.onMessage,
+		private: opts.private, onMessage: opts.onMessage, usageBaseline: opts.usageBaseline,
 	}
 	queued, err := turn.waitForStart(requestID, interrupt)
 	if err != nil {
 		return hostTurn{}, fmt.Errorf("Codex delivery unknown: %w", err)
 	}
 	status, err := turn.waitForCompletion(queued, in, interrupt)
-	result := hostTurn{ID: turn.id, Status: status, reroute: turn.reroute, usage: turn.usage}
+	result := hostTurn{
+		ID: turn.id, Status: status, reroute: turn.reroute, usage: turn.usage,
+		usageTotal: turn.usageTotal, usageAt: turn.usageAt, compacted: turn.compacted, rerouted: turn.rerouted,
+	}
 	if err != nil {
 		_ = turn.breakLine()
 		return result, fmt.Errorf("Codex turn outcome unknown: %w", err)
@@ -268,25 +281,20 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		return "", nil
 	}
 	switch msg.Method {
+	case "thread/compacted":
+		t.compacted = true
 	case "model/rerouted":
+		t.rerouted = true
 		var reroute modelReroute
 		if json.Unmarshal(msg.Params, &reroute) == nil && validReportedModel(reroute.From) && validReportedModel(reroute.To) {
 			t.reroute = reroute
 		}
 	case "thread/tokenUsage/updated":
-		var report struct {
-			TokenUsage struct {
-				Last turnUsage `json:"last"`
-			} `json:"tokenUsage"`
-		}
-		report.TokenUsage.Last = turnUsage{Input: -1, Cached: -1, Output: -1}
-		if json.Unmarshal(msg.Params, &report) == nil {
-			last := &report.TokenUsage.Last
-			if last.Input >= 0 && last.Cached >= 0 && last.Output >= 0 {
-				t.usage = last
-			}
-		}
+		t.observeUsage(msg.Params)
 	case "item/started":
+		if event.Item.Type == "contextCompaction" {
+			t.compacted = true
+		}
 		if event.Item.Type == "fileChange" {
 			t.fileChanges[event.Item.ID] = event.Item.Changes
 		}
@@ -299,6 +307,9 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		}
 	case "item/completed":
 		delete(t.fileChanges, event.Item.ID)
+		if event.Item.Type == "contextCompaction" {
+			t.compacted = true
+		}
 		if event.Item.Type == "agentMessage" {
 			if t.onMessage != nil {
 				t.onMessage(event.Item.Text)
@@ -311,6 +322,51 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+func (t *liveTurn) observeUsage(params json.RawMessage) {
+	var report struct {
+		TokenUsage struct {
+			Last struct {
+				Input  *int64 `json:"inputTokens"`
+				Cached *int64 `json:"cachedInputTokens"`
+				Output *int64 `json:"outputTokens"`
+			} `json:"last"`
+			Total struct {
+				Tokens *int64 `json:"totalTokens"`
+			} `json:"total"`
+		} `json:"tokenUsage"`
+	}
+	prior := t.usageTotal
+	if prior == nil {
+		prior = t.usageBaseline
+	}
+	t.usageBaseline = nil
+	if json.Unmarshal(params, &report) != nil {
+		t.usageAt, t.usageTotal = time.Time{}, nil
+		return
+	}
+	total, last := report.TokenUsage.Total.Tokens, report.TokenUsage.Last
+	validLast := last.Input != nil && last.Cached != nil && last.Output != nil &&
+		*last.Cached >= 0 && *last.Cached <= *last.Input && *last.Output >= 0
+	if total != nil && *total < 0 {
+		total = nil
+	}
+	t.usageTotal = total
+	if !validLast {
+		t.usageAt = time.Time{}
+		return
+	}
+	// Codex can report the previous request's counts under a new turn ID.
+	// An unchanged total cannot establish a fresh reading or renew its age.
+	if prior != nil && total != nil && *total == *prior {
+		return
+	}
+	t.usage = &turnUsage{Input: *last.Input, Cached: *last.Cached, Output: *last.Output}
+	t.usageAt = time.Time{}
+	if prior != nil && total != nil && *total > *prior {
+		t.usageAt = time.Now()
+	}
 }
 
 func validReportedModel(id string) bool {

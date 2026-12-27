@@ -71,6 +71,8 @@ type routeDecision struct {
 	historyGap          bool
 	outcome             taskOutcome
 	taskAdjustment      *taskAdjustment
+	sameTask            bool
+	cacheAdjustment     *cacheAdjustment
 }
 
 type topicPolicy struct {
@@ -161,7 +163,7 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 	if !repo.profileMissing {
 		facts["repo.is_new"] = repo.isNew
 	}
-	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, len(r.rules)), taskAdjustment: &adjustment}
+	decision := routeDecision{cuts: r.cuts, path: make([]ruleResult, len(r.rules)), taskAdjustment: &adjustment, sameTask: sameTask && prior.hasPriorTurn}
 	topicMatch := false
 	if r.topic != nil {
 		decision.topicThreshold = &r.topic.threshold

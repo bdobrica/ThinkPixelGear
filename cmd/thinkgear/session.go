@@ -46,6 +46,7 @@ type promptSession struct {
 	ordinarySince             time.Time
 	ordinaryActive            time.Duration
 	lastDecision              routeDecision
+	cacheObservation          cacheObservation
 	recordHistory             bool
 	historySession            string
 	nextDecisionID            int
@@ -374,6 +375,9 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 		nextTask.pressure = taskPressure{}
 	}
 	reason = s.selectRoute(&recommendation, current.Models.Sensitive, pin, source)
+	if trackTask {
+		s.applyCacheRetention(&recommendation, current.Switching, time.Now())
+	}
 	s.lastDecision = recommendation
 	s.nextDecisionID++
 	decision := &s.lastDecision
@@ -465,7 +469,11 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 		}
 	}
 	turnStart := time.Now()
-	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber, turnOptions{approvedNote: note})
+	options := turnOptions{approvedNote: note}
+	if trackTask {
+		options.usageBaseline = s.thread.usageTotal
+	}
+	decision.turn, err = s.server.runTurn(params, lines, out, interrupt, &s.nextApprovalNumber, options)
 	turnElapsed := time.Since(turnStart)
 	if errors.Is(err, errTurnCanceledBeforeSend) {
 		decision.dispatch = errTurnCanceledBeforeSend.Error()
@@ -483,6 +491,12 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	decision.recordedDispatch = "finished"
 	s.thread.lastTurnID = decision.turn.ID
+	s.cacheObservation = cacheObservation{}
+	s.thread.usageTotal = nil
+	if trackTask {
+		s.thread.usageTotal = decision.turn.usageTotal
+		s.cacheObservation = cacheObservation{s.thread.ID, decision.routeChoice, decision.turn}
+	}
 	// User feedback determines failed attempts. A terminal event establishes
 	// only that this turn ran, and an unfinished known step needs fresh evidence.
 	if decision.turn.Status != "completed" && nextTask.resolution == knownFix {
@@ -709,6 +723,7 @@ func (s *promptSession) closeOrdinary() {
 		s.checkpoint = nil
 	}
 	s.thread, s.threadStartErr = codexThread{}, nil
+	s.cacheObservation = cacheObservation{}
 	s.originalProvider, s.originalAccess = "", threadAccess{}
 	s.providerCatalogs, s.independentThreads, s.seenThreads = nil, nil, nil
 	s.historyGrant = historyGrant{}

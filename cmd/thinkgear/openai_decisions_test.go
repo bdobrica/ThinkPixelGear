@@ -222,6 +222,30 @@ func TestOpenAIDecisionsRequestFailureStopsDependentBatch(t *testing.T) {
 	}
 }
 
+func TestClassifierDoesNotFollowRedirect(t *testing.T) {
+	client := *classifierHTTPClient
+	calls := 0
+	client.Transport = jevTransportFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.String() != openAIDecisionsEndpoint || req.Method != http.MethodPost {
+			t.Fatal("classifier followed a redirect")
+		}
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {"/different-destination"}},
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	})
+	e := &classifierEvaluation{
+		provider: "openai", ctx: t.Context(), preview: io.Discard,
+		endpoint: openAIDecisionsEndpoint, client: &client, key: openAISyntheticKey,
+	}
+	answers, reason := e.ask(classifierBatch{Rules: []string{"scope"}, State: map[string]any{"repo_profile": map[string]bool{"is_new": false}}})
+	if calls != 1 || answers != nil || reason != "OpenAI Decisions declined the request" {
+		t.Fatal("redirect did not fall back after one request")
+	}
+}
+
 func TestOpenAIDecisionsDoesNotReuseJevFields(t *testing.T) {
 	t.Setenv(openAICredential, openAISyntheticKey)
 	project := t.TempDir()

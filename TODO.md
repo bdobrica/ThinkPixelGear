@@ -100,7 +100,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 ### Session and provider check
 
-- [ ] **GEAR-023** Run the resume, escalation, cache, fallback, hook and classifier paths together. Inspect the coverage gaps most likely to change a route or disclose data.
+- [x] **GEAR-023** Ran a saved task through resume, escalation, warm-cache retention and downgrade on missing usage with Codex CLI 0.180.0 and loopback fixtures for Jev and OpenAI Decisions. Verified local fallback, one submission per admitted prompt, stock hook isolation, and redacted previews and records. Added regression checks for revoked sharing fields on resume and classifier redirects. The recovery cases below remain open.
 - [ ] **GEAR-024** Add focused recovery checks for stale usage after compaction, interrupted persistence, a changed account and a provider-side model reroute. Drop stale decisions and mark missing observations unknown.
 
 ## OpenCode and Z.ai

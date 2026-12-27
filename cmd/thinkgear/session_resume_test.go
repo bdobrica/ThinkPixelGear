@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,5 +157,129 @@ func TestResumeRejectsNativeIDsAndActivePrivacy(t *testing.T) {
 				t.Fatalf("resume request escaped local checks: %s, %v", &sent, err)
 			}
 		})
+	}
+}
+
+func TestResumedTaskUsesCurrentClassifierPermissions(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("OPENAI_BASE_URL", "")
+	t.Setenv(openAICredential, openAISyntheticKey)
+	t.Setenv(openAIKeyEnv, "")
+	if err := checkHistoryDirectory(filepath.Join(dir, "probe"), true); errors.Is(err, errHistoryPlatform) {
+		t.Skip(err)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "cli.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "policy.toml")
+	config := strings.Replace(string(defaultPolicy), `decision_provider = "local"`, `decision_provider = "openai"`, 1) +
+		"\n[sharing.openai]\n"
+	writePolicy := func(fields string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(config+"remote_fields = ["+fields+"]\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePolicy(`"prompt_summary", "repo_profile", "task_state"`)
+	p, err := readPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := newDisclosureCheck(repo, p.Sharing.ProtectedPaths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := providerTestResult(t, 1, map[string]bool{"requiresOpenaiAuth": false})
+	hostConfig := providerTestResult(t, 2, map[string]any{"config": map[string]string{"model_provider": "openai"}})
+	host := func(replies string, sent io.Writer) *appServer {
+		server := newAppServer(strings.NewReader(account+hostConfig+replies), sent)
+		server.codexHome = dir
+		server.close = func() {
+			if server.stopReading != nil {
+				close(server.stopReading)
+			}
+		}
+		return server
+	}
+	first := promptSession{cwd: repo, disclosure: d, currentPolicy: p, saveSession: true}
+	defer first.closeOrdinary()
+	opened := providerTestOpened(&first, checkpointThread, "openai", "", "gpt-6-luna", "low", false)
+	first.server = host(providerTestResult(t, 3, opened), io.Discard)
+	if err := first.ensureIdleThread(); err != nil {
+		t.Fatal(err)
+	}
+	first.thread.lastTurnID = checkpointTurn
+	first.task = taskState{hasPriorTurn: true, resolution: knownFix, pressure: taskPressure{Attempts: 2, Failures: 2}}
+	first.saveCheckpoint(io.Discard)
+	id := first.checkpoint.record.ID
+	first.closeOrdinary()
+
+	// Revoking one field leaves the saved conversation eligible for resume,
+	// but neither rule can send its state under the new permission.
+	writePolicy(`"prompt_summary", "repo_profile"`)
+	var sent, out bytes.Buffer
+	resumed := promptSession{
+		cwd: repo, policyPath: path, recordHistory: true,
+		classifierClient: &http.Client{Transport: jevTransportFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal("resumed prompt used outdated classifier permission")
+			return nil, nil
+		})},
+	}
+	defer resumed.closeOrdinary()
+	resumed.setupOrdinary = func(current policy) error {
+		if resumed.server != nil {
+			return nil
+		}
+		resumed.bindings = current.Models.ordinaryBindings
+		read := providerTestOpened(&resumed, checkpointThread, "openai", "", "gpt-6-luna", "low", false)
+		read["thread"].(map[string]any)["status"] = map[string]string{"type": "notLoaded"}
+		opened["initialTurnsPage"] = map[string]any{"data": []map[string]string{{"id": checkpointTurn, "status": "completed"}}}
+		replies := providerTestResult(t, 3, map[string]any{"thread": read["thread"]}) +
+			providerTestResult(t, 4, opened) +
+			providerTestRead(t, 5, &resumed, checkpointThread, "openai", "", "gpt-6.2-astra", "high", false) +
+			`{"id":6,"result":{"turn":{"id":"11111111-2222-4333-8444-777777777777","status":"inProgress"}}}` + "\n" +
+			`{"method":"turn/completed","params":{"threadId":"` + checkpointThread + `","turn":{"id":"11111111-2222-4333-8444-777777777777","status":"completed"}}}` + "\n"
+		resumed.server = host(replies, &sent)
+		return nil
+	}
+	if err := resumed.resumeOrdinary(id); err != nil {
+		t.Fatal(err)
+	}
+	const prompt = "  Continue and fix a typo in cli.go. synthetic-resumed-input  "
+	if err := resumed.run(bufio.NewScanner(strings.NewReader("Read .env.synthetic-held\n"+prompt+"\n/why\n/exit\n")), &out); err != nil {
+		t.Fatal(err)
+	}
+	rpc := providerTestCalls(t, &sent, "account/read", "config/read", "thread/read", "thread/resume", "thread/read", "turn/start")
+	sentPrompt := rpc[5]["input"].([]any)[0].(map[string]any)["text"]
+	if sentPrompt != prompt || rpc[5]["threadId"] != checkpointThread || rpc[5]["model"] != "gpt-6.2-astra" || rpc[5]["effort"] != "high" {
+		t.Fatal("resumed turn changed thread or prompt, or lost its saved escalation")
+	}
+	journal, err := decisionHistoryPath(resumed.disclosure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := readDecisionHistory(journal)
+	if err != nil || len(lines) != 1 {
+		t.Fatalf("expected one recorded decision, got %d: %v", len(lines), err)
+	}
+	record, err := decodeDecisionRecord(lines[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, explanation := range []string{out.String(), record.decision().explain()} {
+		if !strings.Contains(explanation, "OpenAI Decisions field not approved · task_state") ||
+			!strings.Contains(explanation, "Floors C=0.75 R=0.8") || strings.Contains(explanation, "synthetic-") {
+			t.Fatal("explanation lost the fallback or escalation, or included raw input")
+		}
+	}
+	if record.OpenAICalls != 0 || bytes.Contains(lines[0], []byte("synthetic-")) {
+		t.Fatal("recorded a classifier call or raw input")
 	}
 }

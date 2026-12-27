@@ -8,41 +8,123 @@ import (
 )
 
 const (
-	routedGroup    = "Routed (semantic policy)"
-	localGroup     = "Local-only routing"
-	fourthGroup    = "Fourth slot"
-	unmatchedGroup = "Other ordinary"
+	externalAutoGroup     = "Automatic (external)"
+	externalFallbackGroup = "Automatic (local fallback)"
+	localAutoGroup        = "Automatic (local)"
+	fourthGroup           = "Fourth slot"
+	manualOverrideGroup   = "Manual overrides"
+	unmatchedGroup        = "Other ordinary"
 )
 
-// A mixed launcher can supply a pin measurement, but cannot supply an
-// always-pinned baseline for the full set of its retained turns.
+type pinSessionBaseline struct {
+	slot         string
+	effortPinned bool
+	effort       string
+	mixed        bool
+}
+
+func (b pinSessionBaseline) groupName() string {
+	if b.mixed || b.slot == "" {
+		return ""
+	}
+	if b.effortPinned {
+		return "Always-" + b.slot + " (fixed effort)"
+	}
+	return "Always-" + b.slot + " (auto effort)"
+}
+
+// A session qualifies as a fixed baseline only when every retained turn in the
+// session pins the same ordinary slot and stays consistent on effort pinning
+// (either always automatic effort, or always the same pinned effort).
 func fixedPinSessions(records []decisionRecord) map[string]string {
-	fixed := make(map[string]string)
+	baselines := make(map[string]pinSessionBaseline)
 	for _, record := range records {
-		slot := ""
-		if record.Session != "" && record.Source == "pin" && slices.Contains(ordinarySlots[:], record.Slot) {
-			slot = record.Slot
+		if record.Session == "" {
+			continue
 		}
-		if prior, seen := fixed[record.Session]; seen && prior != slot {
-			slot = ""
+		state := baselines[record.Session]
+		if state.mixed {
+			continue
 		}
-		fixed[record.Session] = slot
+		if record.Source != "pin" || !slices.Contains(ordinarySlots[:], record.Slot) {
+			baselines[record.Session] = pinSessionBaseline{mixed: true}
+			continue
+		}
+		effort := ""
+		if record.EffortPinned {
+			effort = record.Requested.Effort
+		}
+		if state.slot == "" {
+			baselines[record.Session] = pinSessionBaseline{
+				slot: record.Slot, effortPinned: record.EffortPinned, effort: effort,
+			}
+			continue
+		}
+		if state.slot != record.Slot || state.effortPinned != record.EffortPinned || state.effort != effort {
+			baselines[record.Session] = pinSessionBaseline{mixed: true}
+		}
+	}
+	fixed := make(map[string]string, len(baselines))
+	for session, state := range baselines {
+		if name := state.groupName(); name != "" {
+			fixed[session] = name
+		}
 	}
 	return fixed
 }
 
+func recordExternalClassification(record decisionRecord) (configured, usedExternal, hadFallback bool) {
+	if record.Evaluation != nil && (record.Evaluation.DecisionProvider == "jev" || record.Evaluation.DecisionProvider == "openai") {
+		configured = true
+	}
+	if record.JevCalls > 0 || record.OpenAICalls > 0 {
+		configured = true
+	}
+	for _, step := range record.Steps {
+		if step.Skipped != "" {
+			continue
+		}
+		if step.Evaluator == "jev" || step.Evaluator == "openai" {
+			configured = true
+			usedExternal = true
+		}
+		if step.Fallback != "" {
+			configured = true
+			hadFallback = true
+		}
+	}
+	if configured && len(record.Steps) == 0 {
+		if record.JevCalls > 0 || record.OpenAICalls > 0 {
+			usedExternal = true
+		} else {
+			hadFallback = true
+		}
+	}
+	if configured && !usedExternal {
+		hadFallback = true
+	}
+	return configured, usedExternal, hadFallback
+}
+
 func comparisonGroup(record decisionRecord, fixed string) string {
 	switch {
-	case record.Slot == "sensitive":
+	case record.Slot == "sensitive" && record.Source == "topic":
 		return fourthGroup
 	case fixed != "":
-		return "Always-" + fixed
-	case record.Source == "automatic" && record.Evaluation != nil:
-		switch record.Evaluation.DecisionProvider {
-		case "local":
-			return localGroup
-		case "jev", "openai":
-			return routedGroup
+		return fixed
+	case record.Source == "pin" || record.Source == "one-shot":
+		return manualOverrideGroup
+	case record.Slot == "sensitive":
+		return fourthGroup
+	case record.Source == "automatic":
+		configured, usedExternal, _ := recordExternalClassification(record)
+		switch {
+		case configured && usedExternal:
+			return externalAutoGroup
+		case configured:
+			return externalFallbackGroup
+		case record.Evaluation != nil && record.Evaluation.DecisionProvider == "local":
+			return localAutoGroup
 		}
 	}
 	return unmatchedGroup
@@ -51,6 +133,7 @@ func comparisonGroup(record decisionRecord, fixed string) string {
 type comparisonStats struct {
 	selectionStats
 	cacheReads, decisionReports, activityReports int
+	externalTurns, fallbackTurns                 int
 	cachedTokens                                 uint64
 	retries, tools, classifierCalls              uint64
 	switches, switchPairs, rework                int
@@ -72,6 +155,13 @@ func (s *comparisonStats) add(record, prior decisionRecord, turn turnStats) erro
 	}
 	if !addCount(&s.classifierCalls, record.JevCalls) || !addCount(&s.classifierCalls, record.OpenAICalls) {
 		return errHistoryFormat
+	}
+	configured, _, hadFallback := recordExternalClassification(record)
+	if configured {
+		s.externalTurns++
+		if hadFallback {
+			s.fallbackTurns++
+		}
 	}
 	if record.Session != "" && prior.Number == record.Number-1 && prior.Dispatch == "finished" &&
 		knownRequest(prior.Requested) && knownRequest(record.Requested) {
@@ -114,7 +204,20 @@ func knownRequest(s decisionSettings) bool {
 }
 
 func printStatsComparison(out io.Writer, groups map[string]*comparisonStats) {
-	order := []string{routedGroup, "Always-low", "Always-medium", "Always-high", localGroup, fourthGroup, unmatchedGroup}
+	order := []string{
+		externalAutoGroup,
+		externalFallbackGroup,
+		localAutoGroup,
+		"Always-low (auto effort)",
+		"Always-low (fixed effort)",
+		"Always-medium (auto effort)",
+		"Always-medium (fixed effort)",
+		"Always-high (auto effort)",
+		"Always-high (fixed effort)",
+		fourthGroup,
+		manualOverrideGroup,
+		unmatchedGroup,
+	}
 	fmt.Fprintln(out, "\nMeasured groups by retained turns")
 	fmt.Fprintln(out, "GROUP\tTURNS\tACCEPTED\tCORRECTED\tSTUCK\tABANDONED\tUNKNOWN\tSECONDS / ACCEPTED\tREPORTED TOKENS / ACCEPTED")
 	for _, name := range order {
@@ -131,7 +234,7 @@ func printStatsComparison(out io.Writer, groups map[string]*comparisonStats) {
 			group.outcomes[""].turns, elapsed, tokens)
 	}
 	fmt.Fprintln(out, "\nDecision and execution evidence")
-	fmt.Fprintln(out, "GROUP\tMEAN DECISION (ms)\tMODEL SWITCHES / PAIRS\tCACHE READS / TOKEN REPORTS\tCACHED TOKENS\tCLASSIFIER CALLS\tRETRY NOTICES\tTOOL ITEMS\tACTIVITY REPORTS\tREWORK TURNS (s)")
+	fmt.Fprintln(out, "GROUP\tMEAN DECISION (ms)\tMODEL SWITCHES / PAIRS\tCACHE READS / TOKEN REPORTS\tCACHED TOKENS\tCLASSIFIER CALLS\tFALLBACK TURNS\tRETRY NOTICES\tTOOL ITEMS\tACTIVITY REPORTS\tREWORK TURNS (s)")
 	for _, name := range order {
 		s := groups[name]
 		if s == nil {
@@ -141,9 +244,10 @@ func printStatsComparison(out io.Writer, groups map[string]*comparisonStats) {
 		if s.decisionReports > 0 {
 			decision = fmt.Sprintf("%.1f (%d/%d)", s.decisionSeconds*1000/float64(s.decisionReports), s.decisionReports, s.total.turns)
 		}
-		fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d/%d\t%d (%.3f)\n", name, decision,
+		fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d/%d\t%d (%.3f)\n", name, decision,
 			countRatio(s.switches, s.switchPairs), countRatio(s.cacheReads, s.total.usageReports),
 			reportedCount(s.cachedTokens, s.total.usageReports), s.classifierCalls,
+			fallbackRatio(s.fallbackTurns, s.externalTurns),
 			reportedCount(s.retries, s.activityReports), reportedCount(s.tools, s.activityReports), s.activityReports, s.total.turns,
 			s.rework, s.reworkSeconds)
 	}
@@ -154,7 +258,7 @@ func printStatsComparison(out io.Writer, groups map[string]*comparisonStats) {
 			fmt.Fprintf(out, "%s\t%s\t%s\n", name, formatQuota(s.quota.Primary), formatQuota(s.quota.Secondary))
 		}
 	}
-	fmt.Fprintln(out, "Billing cost unknown. Account quota is a snapshot shared across work.")
+	fmt.Fprintln(out, "Billing cost unknown. Account quota is a snapshot shared across work. Treat reported tokens as secondary when coverage is incomplete.")
 }
 
 func countRatio(count, reports int) string {
@@ -162,6 +266,13 @@ func countRatio(count, reports int) string {
 		return "unknown"
 	}
 	return fmt.Sprintf("%d/%d", count, reports)
+}
+
+func fallbackRatio(fallbacks, external int) string {
+	if external == 0 {
+		return "none"
+	}
+	return fmt.Sprintf("%d/%d (%.1f%%)", fallbacks, external, 100*float64(fallbacks)/float64(external))
 }
 
 func reportedCount(count uint64, reports int) string {

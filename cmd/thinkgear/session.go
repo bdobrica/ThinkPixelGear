@@ -371,11 +371,16 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	note := s.pendingSummary
 	s.pendingSummary = ""
 	trackTask := note == ""
+	classifierAllowed := trackTask && !isFullyPinned(pin, current, s.bindings)
+	evalProvider := current.Router.DecisionProvider
+	if !classifierAllowed {
+		evalProvider = "local"
+	}
 	start := time.Now()
 	if trackTask && s.ordinarySince.IsZero() {
 		s.ordinarySince = start
 	}
-	recommendation, nextTask, err := s.evaluatePrompt(current, input, out, trackTask)
+	recommendation, nextTask, err := s.evaluatePrompt(current, input, out, trackTask, classifierAllowed)
 	if err != nil {
 		return err
 	}
@@ -413,7 +418,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 					catalog = s.providerCatalogs[decision.provider]
 				}
 				record := makeDecisionRecord(current, *decision, s.historySession, previous.Provider, catalog, time.Since(start))
-				record.Evaluation = &turnEvaluation{current.Router.DecisionProvider, decisionTime, decision.turn.activity, decision.turn.quota}
+				record.Evaluation = &turnEvaluation{evalProvider, decisionTime, decision.turn.activity, decision.turn.quota}
 				err = saveDecisionHistory(path, record, current.Inspection.HistoryTurns)
 			}
 			if err != nil {
@@ -537,13 +542,29 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	return err
 }
 
-func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writer, classifierAllowed bool) (routeDecision, taskState, error) {
+func isFullyPinned(pin modelPin, current policy, bindings ordinaryBindings) bool {
+	if pin.slot == "" {
+		return false
+	}
+	if pin.effort != "" {
+		return true
+	}
+	if slot := slices.Index(ordinarySlots[:], pin.slot); slot >= 0 {
+		return len(bindings.inOrder()[slot].ReasoningLevels) == 0
+	}
+	if pin.slot == "sensitive" {
+		return validateBinding(current.Models.Sensitive) == nil && len(current.Models.Sensitive.ReasoningLevels) == 0
+	}
+	return false
+}
+
+func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writer, trackTask, classifierAllowed bool) (routeDecision, taskState, error) {
 	repo := s.disclosure.repoFacts(&s.specifications)
 	prior := s.task
-	if !classifierAllowed {
+	if !trackTask {
 		prior = taskState{}
 	}
-	if !classifierAllowed || current.Router.DecisionProvider == "local" {
+	if !trackTask || !classifierAllowed || current.Router.DecisionProvider == "local" {
 		decision, next := current.rubrics.evaluate(input, repo, prior, s.bindings)
 		return decision, next, nil
 	}

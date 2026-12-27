@@ -262,13 +262,13 @@ func TestOpenAIDecisionsDoesNotReuseJevFields(t *testing.T) {
 	d := disclosureCheck{cwd: project, roots: []string{project}}
 	var out bytes.Buffer
 	s := promptSession{policyPath: path, disclosure: d, bindings: p.Models.ordinaryBindings}
-	decision, _, err := s.evaluatePrompt(p, "Fix a typo in README.md.", &out, true)
+	decision, _, err := s.evaluatePrompt(p, "Fix a typo in README.md.", &out, true, true)
 	if err != nil || decision.classifierCalls != 0 || out.Len() != 0 ||
 		decision.path[0].classifierFallback != "no fields approved for OpenAI Decisions" {
 		t.Fatal("enabled classifier reused prior Jev field approval")
 	}
 	p.Sharing.OpenAI.RemoteFields = decisionFields[:3]
-	decision, _, err = s.evaluatePrompt(p, "Fix a typo in README.md.", &out, false)
+	decision, _, err = s.evaluatePrompt(p, "Fix a typo in README.md.", &out, false, false)
 	if err != nil || decision.classifierCalls != 0 || out.Len() != 0 || decision.path[0].classifierFallback != "" {
 		t.Fatal("disclosure hold entered the classifier path")
 	}

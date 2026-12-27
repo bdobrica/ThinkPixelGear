@@ -180,7 +180,12 @@ def run_cell(gear, codex, policy, task, arm, repo, commit, env):
             or record.get("configured") != record["requested"]):
         raise RuntimeError("turn evidence does not match the assigned policy or tag")
     stats = command([gear, "stats"], repo, env).stdout
-    group = {"local": "Local-only routing", "jev": "Routed (semantic policy)"}.get(arm, "Always-" + arm)
+    if arm == "local":
+        group = "Automatic (local)"
+    elif arm == "jev":
+        group = "Automatic (external)" if record["steps"][0]["evaluator"] == "jev" else "Automatic (local fallback)"
+    else:
+        group = f"Always-{arm} (auto effort)"
     if f"{group} 1 {int(accepted)} 0 {int(not accepted)} 0 0 " not in " ".join(stats.split()):
         raise RuntimeError("stats did not report this run in its assigned group")
     return {key: record[key] for key in ("slot", "outcome", "elapsed_ns", "requested", "evaluation")} | {

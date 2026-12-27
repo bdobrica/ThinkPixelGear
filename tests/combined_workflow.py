@@ -45,13 +45,7 @@ class ResponsesFixture(BaseHTTPRequestHandler):
         index = len(requests)
         requests.append(body)
         last = body["input"][-1]
-        text = last.get("content", [{}])[-1].get("text") if last.get("role") == "user" else None
-        if text == BEFORE:
-            item = dict(type="function_call", id=f"tool_{index}", call_id=f"call_{index}",
-                        name="exec_command", arguments=json.dumps({"cmd": "cat README.md"}), status="completed")
-        else:
-            item = dict(type="message", id=f"msg_{index}", role="assistant", status="completed",
-                        content=[dict(type="output_text", text="Fixture complete.", annotations=[])])
+        item = self.response_item(last, index)
         response = dict(id=f"resp_{index}")
         events = [
             ("response.created", dict(response=dict(response, status="in_progress", output=[]))),
@@ -65,6 +59,14 @@ class ResponsesFixture(BaseHTTPRequestHandler):
         self.end_headers()
         for kind, fields in events:
             self.wfile.write(f"event: {kind}\ndata: {json.dumps(dict(fields, type=kind))}\n\n".encode())
+
+    def response_item(self, last, index):
+        text = last.get("content", [{}])[-1].get("text") if last.get("role") == "user" else None
+        if text == BEFORE:
+            return dict(type="function_call", id=f"tool_{index}", call_id=f"call_{index}",
+                        name="exec_command", arguments=json.dumps({"cmd": "cat README.md"}), status="completed")
+        return dict(type="message", id=f"msg_{index}", role="assistant", status="completed",
+                    content=[dict(type="output_text", text="Fixture complete.", annotations=[])])
 
 
 def trust_stock_hook(codex, repo, env):
@@ -102,7 +104,7 @@ def trust_stock_hook(codex, repo, env):
             host.wait(timeout=5)
 
 
-def setup_codex(home, port):
+def setup_codex(home, port, *, native_openai=False):
     effort = ("low", "medium", "high")
     models = [{
         "slug": model, "display_name": model, "description": "Synthetic ordinary provider",
@@ -117,18 +119,25 @@ def setup_codex(home, port):
     } for model in ("gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra")]
     catalog = home / "models.json"
     catalog.write_text(json.dumps({"models": models}))
+    url = f"http://127.0.0.1:{port}/v1"
+    provider = "openai" if native_openai else "fixture"
+    native_endpoint = f'openai_base_url = "{url}"' if native_openai else ""
+    custom_provider = "" if native_openai else f"""
+[model_providers.fixture]
+name = "Synthetic ordinary provider"
+base_url = "{url}"
+wire_api = "responses"
+"""
     (home / "config.toml").write_text(f'''
-model_provider = "fixture"
+model_provider = "{provider}"
+{native_endpoint}
 model = "gpt-6.2-sol"
 model_catalog_json = {json.dumps(str(catalog))}
 approval_policy = "never"
 sandbox_mode = "workspace-write"
 web_search = "disabled"
 features = {{ apps = false, memories = false, multi_agent = false }}
-[model_providers.fixture]
-name = "Synthetic ordinary provider"
-base_url = "http://127.0.0.1:{port}/v1"
-wire_api = "responses"
+{custom_provider}
 ''')
 
 

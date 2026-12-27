@@ -25,7 +25,22 @@ sh scripts/package-release.sh "$version" "$release_asset_base_url" "$output_dir"
 
 The packager builds a CGO-free `thinkgear-linux-amd64`, runs its bundled policy through `config init` in staging and writes `install.sh` with the binary URL and SHA-256 digest. The installer needs `curl`, `sha256sum` or `shasum`, and the Linux file utilities including `mv -T`. It allows only HTTPS binary downloads and redirects. A failed download, verification or policy check stops before executable replacement. The output directory holds both assets for local staging or a later release.
 
-Run `python3 tests/release_install.py "$(command -v codex)"` with Go, Git, curl and OpenSSL available. The trial serves the staged binary over loopback HTTPS and pipes the generated installer to `sh` in a disposable home. It verifies the installed digest, config paths and default bindings at startup, compares direct binary initialization, and checks that reinstall and digest rejection preserve the edited policy. Codex uses a disposable catalog and profile.
+### Installation and inspection trial
+
+Run the release trial in a loopback-only Linux namespace with Go, Git, curl, OpenSSL and Codex CLI 0.180.0 available. For example, from the checkout with Bubblewrap and the Go module cache populated, run:
+
+```sh
+bwrap --unshare-user --unshare-net --die-with-parent \
+  --ro-bind / / --tmpfs /run --dev /dev --proc /proc --bind /tmp /tmp \
+  -- env GOCACHE=/tmp/thinkgear-release-go-cache GOPROXY=off PYTHONDONTWRITEBYTECODE=1 \
+  python3 tests/release_install.py "$(command -v codex)"
+```
+
+The trial downloads the staged installer and binary over loopback HTTPS using the README pipeline. It checks the digest and first-use policy, then uses that installation for a README-only timeout edit and an investigation in one Codex thread. A disposable catalog contains the three ordinary slots. The built-in Codex provider points to a loopback Responses fixture that scripts the tool calls and answers. Neither a sign-in nor classifier credentials are needed. [Codex provider configuration](https://learn.chatgpt.com/docs/config-file/config-advanced)
+
+The expected edit scores are C=0.10 and R=0.20, selecting Luna/low. The investigation adds the weight-2 follow-up to the weight-1 scope result for C=0.95 and R=0.90, selecting Astra/high. The trial recomputes both results from the saved evidence, matches the requested pair to settings readback and the actual Responses requests, and checks the corresponding watch events and offline explanations. The investigation runs the CLI with and without its config file to verify the override.
+
+The release trial covers default, XDG and explicit policy paths, byte-for-byte policy preservation, a bad digest, and unchanged decision records across reinstall. It also checks that a blocked synthetic credential reaches neither the coding fixture nor inspection output and that inspection omits the original prompts and a tool-output marker. The [watch trial](tests/watch_workflow.py) also exercises JSON events and a paused viewer. The [combined adapter check](#combined-adapter-check) verifies private-marker redaction. GEAR-046 tracks the remaining installation and inspection failure cases.
 
 ## First working session
 

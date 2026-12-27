@@ -44,6 +44,8 @@ The installer checks the downloaded binary's SHA-256 digest before running it. I
 
 Start with **complexity and reasoning only**. Local rules choose among low, medium and high. You need your usual coding agent access. No classifier key, fourth model or local inference server is required.
 
+To verify a staged release with a disposable Codex profile, run the [installation and inspection trial](PLAN.md#installation-and-inspection-trial).
+
 ## Try a Codex session
 
 Open a CLI repository with a README and a working Codex sign-in. Run `thinkgear tree` to inspect the defaults offline, then `thinkgear codex`. The launcher checks the installed model catalog. If a suggested model or effort is unavailable, choose an advertised replacement. You can reuse the same model for several slots.

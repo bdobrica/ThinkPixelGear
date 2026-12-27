@@ -146,6 +146,7 @@ func (s *promptSession) switchProvider(prompt string, decision *routeDecision) (
 	}
 
 	if previous, ok := s.independentThreads[dest]; !fork && ok {
+		decision.providerHistoryMode = "reused independent thread"
 		decision.providerChange = fmt.Sprintf("Provider %s → %s · reused thread %s with separate conversation history. Checkout, approvals and sandbox preserved.", source.Provider, dest, previous.ID)
 		return previous, nil
 	}
@@ -184,8 +185,10 @@ func (s *promptSession) switchProvider(prompt string, decision *routeDecision) (
 		return codexThread{}, errors.New("Codex did not open the target with the requested model and effort")
 	}
 	if fork {
+		decision.providerHistoryMode = "authorized fork"
 		decision.providerChange = fmt.Sprintf("Provider %s → %s · authorized fork from %s to %s. Checkout, approvals and sandbox preserved.", source.Provider, dest, parent, target.ID)
 	} else {
+		decision.providerHistoryMode = "fresh thread"
 		decision.providerChange = fmt.Sprintf("Provider %s → %s · fresh thread %s with an empty conversation. Checkout, approvals and sandbox preserved.", source.Provider, dest, target.ID)
 	}
 	return target, nil

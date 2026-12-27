@@ -114,6 +114,8 @@ func TestPolicyRejectsInvalidRoutingConfig(t *testing.T) {
 		{"unknown rule field", "weight = 1.0", "weights = 1.0", "unknown TOML field at line"},
 		{"unknown nested field", "provider = \"openai\"", "provider = \"openai\"\napi_key = 'private'", "unknown TOML field at line"},
 		{"wrong type", cuts, "complexity_cuts = '0.33, 0.66'", "invalid TOML at line"},
+		{"negative history limit", "history_turns = 100", "history_turns = -1", "inspection.history_turns"},
+		{"excessive history limit", "history_turns = 100", "history_turns = 1001", "inspection.history_turns"},
 		{"empty cuts", cuts, "complexity_cuts = []", "router.complexity_cuts"},
 		{"extra cut", cuts, "complexity_cuts = [0.25, 0.5, 0.75]", "router.complexity_cuts"},
 		{"reversed cuts", cuts, "complexity_cuts = [0.66, 0.33]", "router.complexity_cuts"},

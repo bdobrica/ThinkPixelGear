@@ -100,19 +100,15 @@ func (p policy) privateProfile(path string, d disclosureCheck) (privateProfile, 
 }
 
 func privateLockPath(d disclosureCheck) (string, error) {
-	state := os.Getenv("XDG_STATE_HOME")
-	if !filepath.IsAbs(state) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errors.New("could not locate private lock state")
-		}
-		state = filepath.Join(home, ".local", "state")
+	state, err := userStateDir()
+	if err != nil {
+		return "", errors.New("could not locate private lock state")
 	}
 	root, err := filepath.EvalSymlinks(d.roots[len(d.roots)-1])
 	if err != nil {
 		return "", errors.New("could not verify the checkout for the private lock")
 	}
-	return filepath.Join(state, "thinkgear", "privacy", fmt.Sprintf("%x.lock", sha256.Sum256([]byte(root)))), nil
+	return filepath.Join(state, "privacy", fmt.Sprintf("%x.lock", sha256.Sum256([]byte(root)))), nil
 }
 
 func privateLockPresent(path string) (bool, error) {
@@ -128,7 +124,13 @@ func privateLockPresent(path string) (bool, error) {
 }
 
 func verifyPrivateStateLocation(lock, checkout string) error {
-	directory := filepath.Dir(lock)
+	if stateOutsideCheckout(filepath.Dir(lock), checkout) {
+		return nil
+	}
+	return errors.New("private lock and archive storage must be outside the checkout")
+}
+
+func stateOutsideCheckout(directory, checkout string) bool {
 	for parent := directory; ; parent = filepath.Dir(parent) {
 		resolved, err := filepath.EvalSymlinks(parent)
 		if err == nil {
@@ -137,16 +139,13 @@ func verifyPrivateStateLocation(lock, checkout string) error {
 				break
 			}
 			rel, err := filepath.Rel(checkout, filepath.Join(resolved, remainder))
-			if err == nil && !filepath.IsLocal(rel) {
-				return nil
-			}
-			break
+			return err == nil && !filepath.IsLocal(rel)
 		}
 		if !errors.Is(err, os.ErrNotExist) || parent == filepath.Dir(parent) {
 			break
 		}
 	}
-	return errors.New("private lock and archive storage must be outside the checkout")
+	return false
 }
 
 func runDoctor(path string, out io.Writer) error {

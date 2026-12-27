@@ -1,0 +1,241 @@
+package main
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const (
+	maxHistoryTurns  = 1000
+	maxHistoryRecord = 32 << 10
+)
+
+var (
+	errHistoryStorage  = errors.New("decision history storage is unavailable or lacks owner-only permissions")
+	errHistoryFormat   = errors.New("decision history has an invalid or unsupported record")
+	errHistoryPlatform = errors.New("owner-only decision history is unavailable on this platform")
+	historyLookupID    = regexp.MustCompile(`^t[1-9][0-9]*(?:-[A-Z2-7]{26})?$`)
+)
+
+func userStateDir() (string, error) {
+	base := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(home) {
+			return "", errors.New("could not locate user state")
+		}
+		base = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(base, "thinkgear"), nil
+}
+
+func decisionHistoryPath(d disclosureCheck) (string, error) {
+	base, err := userStateDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, "history")
+	checkout, err := filepath.EvalSymlinks(d.roots[len(d.roots)-1])
+	if err != nil {
+		return "", errors.New("could not verify the checkout for decision history")
+	}
+	for _, root := range append([]string{checkout}, d.roots...) {
+		rel, err := filepath.Rel(root, dir)
+		if err != nil || filepath.IsLocal(rel) || !stateOutsideCheckout(dir, root) {
+			return "", errors.New("decision history must be outside the checkout")
+		}
+	}
+	return filepath.Join(dir, fmt.Sprintf("%x.jsonl", sha256.Sum256([]byte(checkout)))), nil
+}
+
+func currentDecisionHistory() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", errors.New("could not verify the working directory")
+	}
+	d, err := newDisclosureCheck(cwd, nil)
+	if err != nil {
+		return "", err
+	}
+	return decisionHistoryPath(d)
+}
+
+func readDecisionHistory(path string) ([][]byte, error) {
+	if err := checkHistoryDirectory(filepath.Dir(path), false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	f, err := openHistoryFile(path, os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 4096), maxHistoryRecord)
+	var lines [][]byte
+	for scanner.Scan() {
+		if len(lines) == maxHistoryTurns || !json.Valid(scanner.Bytes()) {
+			return nil, errHistoryFormat
+		}
+		lines = append(lines, []byte(scanner.Text()))
+	}
+	if scanner.Err() != nil {
+		return nil, errHistoryFormat
+	}
+	return lines, nil
+}
+
+func saveDecisionHistory(path string, record decisionRecord, limit int) error {
+	line, err := json.Marshal(record)
+	if err != nil || len(line)+1 >= maxHistoryRecord {
+		return errHistoryFormat
+	}
+	if err := checkHistoryDirectory(filepath.Dir(path), true); err != nil {
+		return err
+	}
+	lock, err := lockHistory(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	lines, err := readDecisionHistory(path)
+	if err != nil {
+		return err
+	}
+	lines = append(lines[max(0, len(lines)-limit+1):], line)
+	temp := path + ".tmp"
+	if err := removeHistoryFile(temp); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return errHistoryStorage
+	}
+	defer os.Remove(temp)
+	defer f.Close()
+	for _, line := range lines {
+		if _, err := f.Write(append(line, '\n')); err != nil {
+			return errHistoryStorage
+		}
+	}
+	if err := f.Sync(); err != nil {
+		return errHistoryStorage
+	}
+	if err := f.Close(); err != nil {
+		return errHistoryStorage
+	}
+	if err := os.Rename(temp, path); err != nil {
+		return errHistoryStorage
+	}
+	return nil
+}
+
+func removeHistoryFile(path string) error {
+	err := os.Remove(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errHistoryStorage
+	}
+	return nil
+}
+
+func clearDecisionHistory(out io.Writer) error {
+	path, err := currentDecisionHistory()
+	if err != nil {
+		return err
+	}
+	err = checkHistoryDirectory(filepath.Dir(path), false)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		lock, err := lockHistory(path)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		if err := removeHistoryFile(path + ".tmp"); err != nil {
+			return err
+		}
+		if err := removeHistoryFile(path); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintln(out, "Cleared saved decision history for this checkout.")
+	return err
+}
+
+func readDecisionRecord(path, lookup string) (decisionRecord, error) {
+	lines, err := readDecisionHistory(path)
+	if err != nil {
+		return decisionRecord{}, err
+	}
+	var found decisionRecord
+	for i := len(lines) - 1; i >= 0; i-- {
+		var record decisionRecord
+		if err := json.Unmarshal(lines[i], &record); err != nil || record.Version != decisionRecordVersion ||
+			record.Number < 1 || !historyLookupID.MatchString(record.id()) {
+			return decisionRecord{}, errHistoryFormat
+		}
+		if lookup == "--last" || lookup == record.id() {
+			return record, nil
+		}
+		if lookup == fmt.Sprintf("t%d", record.Number) {
+			if found.Number != 0 {
+				return decisionRecord{}, errors.New("decision ID is ambiguous across sessions. Use the full ID shown in the session")
+			}
+			found = record
+		}
+	}
+	if found.Number != 0 {
+		return found, nil
+	}
+	return decisionRecord{}, errors.New("no matching saved decision for this checkout")
+}
+
+func printRecordedDecision(out io.Writer, explicitPath, lookup string) error {
+	path, err := currentDecisionHistory()
+	if err != nil {
+		return err
+	}
+	record, err := readDecisionRecord(path, lookup)
+	if err != nil {
+		return err
+	}
+	// The current config is optional. Read its bytes only to flag edits.
+	policyStatus := "current policy unavailable"
+	if path, err := configPath(explicitPath); err == nil {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) && explicitPath == "" {
+			data, err = defaultPolicy, nil
+		}
+		if err == nil {
+			policyStatus = "matches current policy"
+			if policyDigest(data) != record.Policy.Hash {
+				policyStatus = "differs from current policy"
+			}
+		}
+	}
+	var result strings.Builder
+	fmt.Fprintf(&result, "Recorded decision · %s · session %s\nPolicy %s · %s\n",
+		record.id(), record.Session, record.Policy.Hash, policyStatus)
+	fmt.Fprintf(&result, "Requested provider · %s\n", valueOrUnknown(record.Requested.Provider))
+	fmt.Fprintln(&result, record.decision().explain())
+	fmt.Fprintln(&result, "Original rule weights · "+record.Policy.weights())
+	fmt.Fprintf(&result, "Decision and dispatch elapsed time · %s\n", record.Elapsed)
+	_, err = io.WriteString(out, terminalText(result.String()))
+	return err
+}

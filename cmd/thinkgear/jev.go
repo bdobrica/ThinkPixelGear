@@ -142,14 +142,18 @@ func (jev *jevEvaluation) evaluateWave(rules []localRule, wave []int, path []rul
 		}
 		batch := batches[key]
 		var answers map[string]json.RawMessage
+		var elapsed time.Duration
 		if jev.blocked == "" {
+			start := time.Now()
 			answers, jev.blocked = jev.ask(batch)
+			elapsed = time.Since(start)
 		}
 		for _, i := range wave {
 			step := &path[i]
 			if _, ok := batch.Questions[step.id]; !ok {
 				continue
 			}
+			step.elapsed += elapsed
 			if jev.blocked != "" {
 				step.classifierFallback = jev.blocked
 			} else {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -42,6 +43,8 @@ type promptSession struct {
 	catalog                   []catalogModel
 	task                      taskState
 	lastDecision              routeDecision
+	recordHistory             bool
+	historySession            string
 	nextDecisionID            int
 	nextApprovalNumber        int
 	cwd                       string
@@ -295,6 +298,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	note := s.pendingSummary
 	s.pendingSummary = ""
+	start := time.Now()
 	recommendation, nextTask, err := s.evaluatePrompt(current, input, out, note == "")
 	if err != nil {
 		return err
@@ -304,6 +308,33 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	s.nextDecisionID++
 	decision := &s.lastDecision
 	decision.id = s.nextDecisionID
+	previous := s.thread
+	submitted := false
+	if s.recordHistory && current.Inspection.HistoryTurns > 0 && note == "" {
+		if s.historySession == "" {
+			s.historySession = rand.Text()
+		}
+		decision.recordID = fmt.Sprintf("t%d-%s", decision.id, s.historySession)
+		defer func() {
+			if !submitted {
+				decision.recordID = ""
+				return
+			}
+			path, err := decisionHistoryPath(s.disclosure)
+			if err == nil {
+				catalog := s.catalog
+				if decision.provider != s.originalProvider {
+					catalog = s.providerCatalogs[decision.provider]
+				}
+				record := makeDecisionRecord(current, *decision, s.historySession, previous.Provider, catalog, time.Since(start))
+				err = saveDecisionHistory(path, record, current.Inspection.HistoryTurns)
+			}
+			if err != nil {
+				decision.historyGap = true
+				fmt.Fprintf(out, "Decision history could not be saved. %s. /why is still available in this session.\n", err)
+			}
+		}()
+	}
 	if err := decision.printClassifierFallbacks(out); err != nil {
 		return err
 	}
@@ -317,14 +348,17 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(out, "Prompt passed local checks. Recommendation · %s · t%d\n", decision.String(), decision.id); err != nil {
+	id := decision.recordID
+	if id == "" {
+		id = fmt.Sprintf("t%d", decision.id)
+	}
+	if _, err := fmt.Fprintf(out, "Prompt passed local checks. Recommendation · %s · %s\n", decision.String(), id); err != nil {
 		return err
 	}
-	previous := s.thread
-	submitted := false
 	defer func() {
 		if !submitted {
 			decision.providerChange = ""
+			decision.providerHistoryMode = ""
 			if previous.ID != "" && s.thread.ID != previous.ID {
 				s.thread = previous
 			}
@@ -368,9 +402,14 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	submitted = true
 	if err != nil {
+		decision.recordedDispatch = "delivery_unknown"
+		if decision.turn.ID != "" {
+			decision.recordedDispatch = "turn_outcome_unknown"
+		}
 		decision.dispatch = err.Error()
 		return err
 	}
+	decision.recordedDispatch = "finished"
 	s.thread.lastTurnID = decision.turn.ID
 	// A terminal event records the host outcome. Task resolution still comes
 	// from the user's wording, and an unfinished known step needs fresh evidence.
@@ -432,6 +471,7 @@ func (s *promptSession) enterPrivacyHold() {
 	s.sensitiveOnce, s.pin = false, modelPin{}
 	s.pendingSummary = ""
 	s.task, s.lastDecision = taskState{}, routeDecision{}
+	s.historySession = ""
 	s.specifications = specificationCache{}
 }
 

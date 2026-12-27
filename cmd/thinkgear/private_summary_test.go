@@ -28,6 +28,7 @@ func TestReviewedPrivateSummary(t *testing.T) {
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			dir := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
 			repo := filepath.Join(dir, "repo")
 			if err := os.MkdirAll(filepath.Join(repo, ".git"), 0700); err != nil {
 				t.Fatal(err)
@@ -55,7 +56,7 @@ func TestReviewedPrivateSummary(t *testing.T) {
 			privateClosed := false
 			ordinaryStarted := false
 			s := promptSession{
-				cwd: repo, disclosure: d, policyPath: path, currentPolicy: p, privateRequested: true,
+				cwd: repo, disclosure: d, policyPath: path, currentPolicy: p, privateRequested: true, recordHistory: true,
 				privateConversation: &privateConversation{
 					server: privateServer, thread: codexThread{ID: "fixture-thread", Provider: privateProvider},
 					settings: modelSettings{"local-model", "low"},
@@ -102,6 +103,9 @@ func TestReviewedPrivateSummary(t *testing.T) {
 			input := io.MultiReader(strings.NewReader("/privacy off --summary\n"+prompt+"\n"), review, strings.NewReader("/exit\n"))
 			if err := s.run(bufio.NewScanner(input), &out); err != nil {
 				t.Fatal(err)
+			}
+			if _, err := os.Stat(os.Getenv("XDG_STATE_HOME")); !os.IsNotExist(err) || s.historySession != "" {
+				t.Fatal("private handoff accessed decision history")
 			}
 			providerTestCalls(t, &privateSent, "thread/read", "turn/start")
 			if !privateClosed || s.privateRequested || s.pendingSummary != "" ||

@@ -38,31 +38,36 @@ type ruleResult struct {
 	sensitivity         *float64
 	judgment            *choiceJudgment
 	classifierFallback  string
+	elapsed             time.Duration
 }
 
 type routeDecision struct {
 	id int
 	routeChoice
-	path            []ruleResult
-	cuts            [2]float64
-	totals          [2]float64
-	weight          float64
-	scores          [2]float64
-	ordinarySlot    string
-	selectionSource string
-	fallback        string
-	topicThreshold  *float64
-	topicResult     ruleResult
-	effortIndex     int
-	effortCount     int
-	effortPinned    bool
-	providerChange  string
-	dispatch        string
-	configured      modelSettings
-	settingsStatus  string
-	turn            hostTurn
-	classifierCalls int
-	classifierTime  time.Duration
+	path                []ruleResult
+	cuts                [2]float64
+	totals              [2]float64
+	weight              float64
+	scores              [2]float64
+	ordinarySlot        string
+	selectionSource     string
+	fallback            string
+	topicThreshold      *float64
+	topicResult         ruleResult
+	effortIndex         int
+	effortCount         int
+	effortPinned        bool
+	providerChange      string
+	providerHistoryMode string
+	dispatch            string
+	configured          modelSettings
+	settingsStatus      string
+	turn                hostTurn
+	classifierCalls     int
+	classifierTime      time.Duration
+	recordedDispatch    string
+	recordID            string
+	historyGap          bool
 }
 
 type topicPolicy struct {
@@ -166,11 +171,13 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 	}
 	for _, wave := range r.waves {
 		for _, i := range wave {
+			start := time.Now()
 			rule := r.rules[i]
 			decision.path[i] = ruleResult{
 				id: rule.id, needs: rule.needs, when: rule.when, weight: rule.weight,
 				skipped: rule.skipReason(facts, repo, prior),
 			}
+			decision.path[i].elapsed = time.Since(start)
 		}
 		if jev != nil {
 			jev.evaluateWave(r.rules, wave, decision.path, stateValue)
@@ -180,6 +187,7 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 			if step.skipped != "" {
 				continue
 			}
+			start := time.Now()
 			if step.judgment != nil {
 				step.choice = step.judgment.choice
 			} else {
@@ -188,6 +196,7 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 			// Dependencies test the winning ordinary label before topic mapping.
 			facts[rule.id+".choice"] = step.choice
 			step.applyVectors(rule, topicMatch)
+			step.elapsed += time.Since(start)
 		}
 	}
 	var decisive ruleResult

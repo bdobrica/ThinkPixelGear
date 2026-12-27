@@ -4,7 +4,7 @@
 
 Give your coding agent a task. ThinkPixelGear picks a model and reasoning level before each turn and shows which rules led to that choice. Inspect the full decision tree, watch decisions as you work or check whether the agent confirmed the requested model.
 
-ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots, run a Codex session with local model and effort selection, and inspect the last decision. The [checklist](TODO.md) tracks the live checkout trial, additional inspection tools and a one-week comparison against a pinned baseline.
+ThinkPixelGear is a [ThinkPixel](https://github.com/bdobrica/ThinkPixel) companion in development. You can set up the three ordinary Codex slots, run a Codex session with local model and effort selection, and inspect saved decisions offline. The [checklist](TODO.md) tracks the checkout trials, additional inspection tools and a one-week comparison against a pinned baseline.
 
 ## Set up the Codex slots
 
@@ -64,10 +64,11 @@ After the edit, run `git diff` and check that only the README example changed. A
 | --- | --- |
 | The configured local rules, weights, cutoffs and bindings | `thinkgear tree` |
 | The last decision’s evaluated and skipped rules and scores | `/why` in the session |
-| Each new decision in a second terminal in the same project | `thinkgear watch` |
 | The last recorded decision, including skipped branches | `thinkgear explain --last` |
-| A specific decision as a diagram | `thinkgear explain t42 --mermaid` |
-| A stream for your own tools | `thinkgear watch --json` |
+| A specific saved decision | `thinkgear explain <decision-id>` |
+| Delete the saved decisions for this checkout | `thinkgear history clear` |
+
+Copy the full decision ID shown by `/why` for lookup. A short ID such as `t42` also works when it identifies a single saved decision in the checkout.
 
 For the investigative follow-up, `/why` might show the following path for decision `t42`.
 
@@ -78,7 +79,7 @@ For the investigative follow-up, `/why` might show the following path for decisi
 | `bootstrap` | Skipped because the repo is established | — | — |
 | Result | High slot, high effort | 0.95 | 0.90 |
 
-The explanation also shows the configured cutoffs, any override and the requested, configured and observed model. Missing host evidence appears as `unknown`. Change a rule and compare `thinkgear tree` with `thinkgear explain t42`. The old decision still shows the policy that ran.
+The explanation also shows the configured cutoffs, any override and the requested, configured and observed model. Missing host evidence appears as `unknown`. Change a rule and compare `thinkgear tree` with `thinkgear explain --last`. The saved explanation flags the policy change and shows the original weights and cutoffs.
 
 Try “Build a CSV importer” in an empty checkout, then try it in a fresh session after adding these two files to the same checkout.
 
@@ -87,7 +88,7 @@ Try “Build a CSV importer” in an empty checkout, then try it in a fresh sess
 
 With the bundled policy, the empty project selects high and the specified project selects medium. Enter `/why` after each turn to see the bootstrap choice. A narrow README typo skips bootstrap and adds zero weight from that branch.
 
-Ordinary history stays local and omits prompts, file contents and keys. Set `history_turns = 0` under `[inspection]` to keep only the in-session view. Private turns never enter the saved history or watch stream.
+The owner-only journal keeps the most recent 100 ordinary decisions per checkout by default. It lives in `$XDG_STATE_HOME/thinkgear/history` or `~/.local/state/thinkgear/history` on Linux, macOS and the BSDs. It omits prompts, file contents, keys, private turns and attempts with a pending private handoff. Set `history_turns` under `[inspection]` to change retention on the next save. A value of `0` stops new saves and leaves `/why` available. Use `thinkgear history clear` to remove previously saved decisions.
 
 ## Add Jev
 

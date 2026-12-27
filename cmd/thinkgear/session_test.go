@@ -18,6 +18,8 @@ func TestCodexStrictHoldsAfterRemap(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Chdir(dir)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
 	if err := os.Mkdir(filepath.Join(dir, ".git"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +82,9 @@ done
 	var out, diagnostics bytes.Buffer
 	if err := runCommand("codex", filepath.Join(dir, "thinkgear.toml"), input, &out, &diagnostics); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "thinkgear", "history")); !os.IsNotExist(err) {
+		t.Fatal("held prompts accessed decision history")
 	}
 	for message, count := range map[string]int{
 		"Ordinary session. No Codex thread or turn is active.":                         1,

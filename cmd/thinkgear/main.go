@@ -25,6 +25,8 @@ func run(args []string, out, errOut io.Writer) int {
 	const usage = `Usage: thinkgear [--config FILE] codex [--private|--single-request]
        thinkgear codex --catalog
        thinkgear [--config FILE] tree
+       thinkgear [--config FILE] explain --last|DECISION_ID
+       thinkgear history clear
        thinkgear [--config FILE] doctor
        thinkgear [--config FILE] config init|path|validate
 
@@ -33,6 +35,8 @@ codex --private Open a verified offline session or hold input.
 codex --single-request Submit the selection with the prompt in one request.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
+explain         Show a saved decision for the current checkout.
+history clear   Delete saved decisions for the current checkout.
 doctor          Verify the offline private profile without opening a session.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
@@ -63,6 +67,10 @@ config validate Check the user policy offline.
 		command = "config validate"
 	case slices.Equal(args, []string{"tree"}):
 		command = "tree"
+	case len(args) == 2 && args[0] == "explain" && (args[1] == "--last" || historyLookupID.MatchString(args[1])):
+		command = "explain " + args[1]
+	case slices.Equal(args, []string{"history", "clear"}):
+		command = "history clear"
 	case slices.Equal(args, []string{"doctor"}):
 		command = "doctor"
 	case slices.Equal(args, []string{"codex"}):
@@ -88,6 +96,12 @@ config validate Check the user policy offline.
 func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writer) error {
 	if command == "tree" {
 		return printTree(out, explicitPath)
+	}
+	if lookup, ok := strings.CutPrefix(command, "explain "); ok {
+		return printRecordedDecision(out, explicitPath, lookup)
+	}
+	if command == "history clear" {
+		return clearDecisionHistory(out)
 	}
 	if command == "codex --catalog" {
 		models, err := loadCodexCatalog()
@@ -147,6 +161,7 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		jevClient:        jevHTTPClient,
 		cwd:              cwd,
 		privateLock:      lock,
+		recordHistory:    true,
 	}
 	defer session.closeOrdinary()
 	defer session.releasePrivacyGuard()

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -112,17 +113,35 @@ done
 	for _, trial := range []struct {
 		name, command string
 		editPolicy    bool
+		history       string
 	}{
-		{"strict", "codex", false},
-		{"single request", "codex --single-request", false},
-		{"edit policy between turns", "codex", true},
+		{"strict", "codex", false, "save"},
+		{"single request", "codex --single-request", false, "save"},
+		{"edit policy between turns", "codex", true, "save"},
+		{"history disabled", "codex", false, "disabled"},
+		{"history storage unavailable", "codex", false, "unavailable"},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
+			state := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", state)
+			historyDir := filepath.Join(state, "thinkgear", "history")
+			if trial.history == "unavailable" {
+				if err := os.MkdirAll(filepath.Dir(historyDir), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(historyDir, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := os.WriteFile("rpc.log", nil, 0600); err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(dir, "thinkgear.toml")
-			if err := os.WriteFile(path, defaultPolicy, 0600); err != nil {
+			config := defaultPolicy
+			if trial.history == "disabled" {
+				config = bytes.Replace(config, []byte("history_turns = 100"), []byte("history_turns = 0"), 1)
+			}
+			if err := os.WriteFile(path, config, 0600); err != nil {
 				t.Fatal(err)
 			}
 			const first = "  Change the documented flag from 10 to 30.  "
@@ -159,8 +178,8 @@ done
 			}
 			for _, text := range []string{
 				"Streamed ", "answer.", "Run \"printf one\"", "update \"README.md\"",
-				"Codex turn turn-1 · completed.\nthinkgear> Decision t1",
-				"Codex turn turn-2 · interrupted.\nthinkgear> Ordinary session. Codex thread fixture-thread is idle.",
+				"Codex turn turn-1 · completed.", "thinkgear> Decision t1",
+				"Codex turn turn-2 · interrupted.", "thinkgear> Ordinary session. Codex thread fixture-thread is idle.",
 				"Decision t2", "Cancellation requested",
 				followupExplanation,
 				"Observed · gpt-6.2-sol (Codex reported a reroute from gpt-6-luna; effort unknown)\n  Latest token usage · 101 input (80 cached) · 15 output",
@@ -226,6 +245,55 @@ done
 			if !slices.Equal(methods, append(prefix, "turn/start", "turn/interrupt")) {
 				t.Fatalf("unexpected RPC sequence: %v", methods)
 			}
+			switch trial.history {
+			case "disabled":
+				if _, err := os.Stat(historyDir); !os.IsNotExist(err) || strings.Contains(out.String(), "Saved as") {
+					t.Fatal("disabled history was accessed")
+				}
+			case "unavailable":
+				if !strings.Contains(out.String(), "Decision history could not be saved.") {
+					t.Fatal("missing history warning")
+				}
+			case "save":
+				if err := checkHistoryDirectory(historyDir, false); errors.Is(err, errHistoryPlatform) {
+					return
+				}
+				journal, err := currentDecisionHistory()
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines, err := readDecisionHistory(journal)
+				if err != nil || len(lines) != 2 {
+					t.Fatalf("expected one record per turn, got %d: %v", len(lines), err)
+				}
+				for _, marker := range []string{first, second, "Streamed", "printf one", "README.md", "highRiskCyberActivity"} {
+					if bytes.Contains(bytes.Join(lines, nil), []byte(marker)) {
+						t.Errorf("journal contains %q", marker)
+					}
+				}
+				var saved bytes.Buffer
+				if code := run([]string{"--config", path, "explain", "--last"}, &saved, &diagnostics); code != 0 ||
+					!strings.Contains(saved.String(), followupExplanation) ||
+					!strings.Contains(saved.String(), "interrupted.") || !strings.Contains(saved.String(), "23 input (0 cached) · 7 output") {
+					t.Fatalf("latest explanation failed (%d): %s %s", code, &saved, &diagnostics)
+				}
+				firstRecord, err := readDecisionRecord(journal, "t1")
+				if err != nil || !strings.Contains(out.String(), "Saved as "+firstRecord.id()) {
+					t.Fatalf("missing first decision ID: %v", err)
+				}
+				saved.Reset()
+				if code := run([]string{"--config", path, "explain", firstRecord.id()}, &saved, &diagnostics); code != 0 ||
+					!strings.Contains(saved.String(), "Observed · gpt-6.2-sol") || !strings.Contains(saved.String(), "completed.") {
+					t.Fatalf("saved explanation failed (%d): %s %s", code, &saved, &diagnostics)
+				}
+				if trial.editPolicy {
+					for _, want := range []string{"differs from current policy", "Original rule weights · scope 1 · followup 2", "high >= 0.66", "C=0.1 / 1 = 0.1"} {
+						if !strings.Contains(saved.String(), want) {
+							t.Errorf("original policy explanation is missing %q in %s", want, &saved)
+						}
+					}
+				}
+			}
 		})
 	}
 }
@@ -271,6 +339,7 @@ func TestTurnDisconnectDoesNotReplay(t *testing.T) {
 
 func TestMissingTurnStartReplyEndsSessionWithoutReplay(t *testing.T) {
 	const prompt = "  Fix a typo in README.md.  "
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var sent, out bytes.Buffer
 	replies := make(chan rpcRead, 2)
 	server := newAppServer(nil, testOutputFunc(func(data []byte) (int, error) {
@@ -293,6 +362,7 @@ func TestMissingTurnStartReplyEndsSessionWithoutReplay(t *testing.T) {
 	server.replyTimeout = 20 * time.Millisecond
 	s := dispatchTestSession(t, server)
 	s.singleRequest = true
+	s.recordHistory = true
 	err := s.run(bufio.NewScanner(strings.NewReader(prompt+"\n/auto\nKeep going.\n")), &out)
 	if err == nil || !strings.Contains(err.Error(), "Codex delivery unknown: timed out waiting for turn/start") ||
 		s.lastDecision.id != 1 || s.lastDecision.turn.ID != "" || s.task.hasPriorTurn {
@@ -301,5 +371,14 @@ func TestMissingTurnStartReplyEndsSessionWithoutReplay(t *testing.T) {
 	calls := providerTestCalls(t, &sent, "thread/start", "turn/start")
 	if input := calls[1]["input"].([]any); len(input) != 1 || input[0].(map[string]any)["text"] != prompt {
 		t.Fatalf("original input changed: %s", &sent)
+	}
+	path, err := decisionHistoryPath(s.disclosure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := readDecisionRecord(path, "--last")
+	if !errors.Is(err, errHistoryPlatform) && (err != nil || record.Number != 1 ||
+		record.Dispatch != "delivery_unknown" || record.TurnStatus != "" || record.TurnID != "") {
+		t.Fatalf("journal treated unacknowledged events as a confirmed turn: %+v, %v", record, err)
 	}
 }

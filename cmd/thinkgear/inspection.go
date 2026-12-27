@@ -146,6 +146,11 @@ func (d routeDecision) explain() string {
 			}
 		} else if step.classifierFallback != "" {
 			fmt.Fprintf(&out, " · evaluator local (%s)", step.classifierFallback)
+		} else if step.skipped == "" {
+			fmt.Fprint(&out, " · evaluator local")
+		}
+		if step.elapsed > 0 {
+			fmt.Fprintf(&out, " · %s", step.elapsed)
 		}
 	}
 	if d.classifierCalls > 0 {
@@ -209,6 +214,11 @@ func (d routeDecision) explain() string {
 		} else {
 			fmt.Fprintf(&out, "\n  Latest token usage · %d input (%d cached) · %d output", usage.Input, usage.Cached, usage.Output)
 		}
+	}
+	if d.historyGap {
+		fmt.Fprint(&out, "\n  Decision history could not be saved.")
+	} else if d.recordID != "" {
+		fmt.Fprintf(&out, "\n  Saved as %s", d.recordID)
 	}
 	return out.String()
 }

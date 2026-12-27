@@ -176,6 +176,7 @@ func decodePolicy(data []byte) (policy, error) {
 	p.Router.SensitiveAt = 0.70
 	p.Router.DecisionProvider = "local"
 	p.Router.DecisionTimeoutMS = 1000
+	p.Inspection.HistoryTurns = 100
 	p.Switching.CrossProviderHistory = "fresh"
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&p); err != nil {
 		var unknown *toml.StrictMissingError
@@ -193,6 +194,9 @@ func decodePolicy(data []byte) (policy, error) {
 	}
 	if p.SchemaVersion != 1 {
 		return p, errors.New("schema_version must be 1")
+	}
+	if p.Inspection.HistoryTurns < 0 || p.Inspection.HistoryTurns > maxHistoryTurns {
+		return p, fmt.Errorf("inspection.history_turns must be between 0 and %d", maxHistoryTurns)
 	}
 	if err := p.validateDecisionPolicy(); err != nil {
 		return p, err

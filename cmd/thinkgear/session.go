@@ -24,7 +24,8 @@ type promptSession struct {
 	rubrics          localRubrics
 	bindings         ordinaryBindings
 	task             taskState
-	lastChoice       routeChoice
+	lastDecision     routeDecision
+	nextDecisionID   int
 }
 
 func (s *promptSession) holdReason() string {
@@ -97,8 +98,8 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		}
 		return "Ordinary preview. No Codex thread or turn is active.", false
 	case "/why":
-		if s.lastChoice.slot != "" {
-			return "Last recommendation · " + s.lastChoice.String(), false
+		if s.lastDecision.id != 0 {
+			return s.lastDecision.explain(), false
 		}
 		return "No routing decision yet.", false
 	case "/resume":
@@ -169,14 +170,16 @@ func (s *promptSession) previewPrompt(input string) (string, error) {
 			return "", err
 		}
 	}
-	s.lastChoice, s.task = s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
-	return "Prompt passed local checks. Recommendation · " + s.lastChoice.String() +
+	s.lastDecision, s.task = s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
+	s.nextDecisionID++
+	s.lastDecision.id = s.nextDecisionID
+	return fmt.Sprintf("Prompt passed local checks. Recommendation · %s · t%d", s.lastDecision.String(), s.lastDecision.id) +
 		"\nCodex submission is unavailable in the preview.", nil
 }
 
 func (s *promptSession) requestPrivacy() string {
 	s.privateRequested = true
 	s.sensitiveOnce, s.sensitivePinned = false, false
-	s.task, s.lastChoice = taskState{}, routeChoice{}
+	s.task, s.lastDecision = taskState{}, routeDecision{}
 	return "Held locally. " + privateHold
 }

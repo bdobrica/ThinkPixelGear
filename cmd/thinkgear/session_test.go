@@ -59,10 +59,10 @@ done
 		"/privacy on", "/auto", "Check the private fixture.",
 		"/privacy off", "Change the documented flag from 10 to 30.",
 		"The cause is known. The config loader overwrites the explicit timeout.",
-		"/status", "Keep going.", "/why",
+		"/status", "Keep going.", "/why", "/why",
 		"Investigate why the timeout is ignored. The cause is still unknown.",
 		"Read .env.ignored before proceeding.", "Keep going.", "/why",
-		"/privacy on", "/privacy off", "/why", "Keep going.",
+		"/privacy on", "/privacy off", "/why", "Keep going.", "/why",
 		"/exit", "This line is past exit.",
 	}, "\n"))
 	var out, diagnostics bytes.Buffer
@@ -70,19 +70,26 @@ done
 		t.Fatal(err)
 	}
 	for message, count := range map[string]int{
-		"Ordinary preview. No Codex thread or turn is active.":                                  2,
-		"No routing decision yet.":                                                              3,
-		"Held locally. The prompt appears to contain a credential.":                             2,
-		"Held locally. The prompt names a protected path.":                                      2,
-		"Held locally. " + sensitiveHold:                                                        1,
-		"Held locally. " + privateHold:                                                          4,
-		"Prompt passed local checks.":                                                           6,
-		"Recommendation · low slot · gpt-6-luna · low effort (scope · one_known_edit)":          1,
-		"Recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":            1,
-		"Last recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":       1,
-		"Recommendation · high slot · gpt-6-luna · high effort (followup · investigation)":      1,
-		"Last recommendation · high slot · gpt-6-luna · high effort (followup · investigation)": 1,
-		"Recommendation · medium slot · gpt-6-luna · medium effort (scope · unclear)":           2,
+		"Ordinary preview. No Codex thread or turn is active.":                             2,
+		"No routing decision yet.":                                                         3,
+		"Held locally. The prompt appears to contain a credential.":                        2,
+		"Held locally. The prompt names a protected path.":                                 2,
+		"Held locally. " + sensitiveHold:                                                   1,
+		"Held locally. " + privateHold:                                                     4,
+		"Prompt passed local checks.":                                                      6,
+		"Recommendation · low slot · gpt-6-luna · low effort (scope · one_known_edit)":     1,
+		"Recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":       1,
+		"Decision t3 · low slot · gpt-6-luna · low effort (followup · known_fix)":          2,
+		"followup · known_fix · weight 2 · C=0.1 R=0.2":                                    2,
+		"C=0.7 / 3 = 0.233333 · R=0.9 / 3 = 0.3":                                           2,
+		"Recommendation · high slot · gpt-6-luna · high effort (followup · investigation)": 1,
+		"Decision t5 · high slot · gpt-6-luna · high effort (followup · investigation)":    1,
+		"followup · investigation · weight 2 · C=0.95 R=0.9":                               1,
+		"C=2.4 / 3 = 0.8 · R=2.3 / 3 = 0.766667":                                           1,
+		"Recommendation · medium slot · gpt-6-luna · medium effort (scope · unclear)":      2,
+		"Decision t6 · medium slot · gpt-6-luna · medium effort (scope · unclear)":         1,
+		"followup · skipped (no prior prompt)":                                             1,
+		"C=0.5 / 1 = 0.5 · R=0.5 / 1 = 0.5":                                                1,
 	} {
 		if got := strings.Count(out.String(), message); got != count {
 			t.Errorf("%q occurred %d times, want %d in %q", message, got, count, &out)
@@ -111,6 +118,27 @@ done
 	}
 	if !slices.Equal(methods, []string{"initialize", "initialized", "model/list"}) {
 		t.Fatalf("unexpected App Server requests: %v", methods)
+	}
+}
+
+func TestTreeRunsOffline(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", dir)
+	var out bytes.Buffer
+	if err := runCommand("tree", "", strings.NewReader(""), &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"scope · always · weight 1", "followup · same task with a prior prompt · weight 2",
+		"one_known_edit", "C=0.1 R=0.2", "high >= 0.66", "openai/gpt-6-luna",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("missing %q from tree", line)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "thinkgear")); !os.IsNotExist(err) {
+		t.Fatalf("tree initialized user config: %v", err)
 	}
 }
 

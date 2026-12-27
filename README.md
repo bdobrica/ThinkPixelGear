@@ -16,7 +16,7 @@ go run ./cmd/thinkgear codex
 
 `thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices, prints the bindings and opens a local preview.
 
-Type a prompt to see its recommended slot, model, effort and decisive rule. In a checkout with a README, try “Change the documented flag from 10 to 30.” Then try “Why does that flag sometimes get ignored?” Enter `/why` to see the last recommendation again.
+Type a prompt to see its decision ID, recommended slot, model, effort and decisive rule. In a checkout with a README, try “Change the documented flag from 10 to 30.” Then try “Why does that flag sometimes get ignored?” Enter `/why` to see the last decision’s evaluated and skipped rules, weighted scores and cutoffs. Run `go run ./cmd/thinkgear tree` to see the built-in rules and configured ordinary bindings offline.
 
 To try the follow-up rule, enter “The cause is known. The config loader overrides the flag.” followed by “Keep going.” Then enter “Investigate why the flag is ignored. The cause is still unknown.” and repeat “Keep going.” The bundled rubrics recommend low effort for the known fix and high effort for the open investigation. The preview uses cues from your prompts and a few checkout facts. It creates zero threads and submits zero turns.
 
@@ -58,7 +58,8 @@ The agent replies and edits files as usual. ThinkPixelGear prints a short explan
 
 | What you want to see | Command |
 | --- | --- |
-| The current rules, dependencies, weights and cutoffs | `thinkgear tree` or `thinkgear tree --mermaid` |
+| The built-in rules, weights, cutoffs and bindings | `thinkgear tree` |
+| The last decision’s evaluated and skipped rules and scores | `/why` in the session |
 | Each new decision in a second terminal in the same project | `thinkgear watch` |
 | The last recorded decision, including skipped branches | `thinkgear explain --last` |
 | A specific decision as a diagram | `thinkgear explain t42 --mermaid` |

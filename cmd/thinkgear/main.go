@@ -20,11 +20,13 @@ func main() {
 func run(args []string, out, errOut io.Writer) int {
 	const usage = `Usage: thinkgear [--config FILE] codex [--private]
        thinkgear codex --catalog
+       thinkgear [--config FILE] tree
        thinkgear [--config FILE] config init|path
 
 codex           Check ordinary slots and open a local prompt preview.
 codex --private Open the preview with ordinary submissions held.
 codex --catalog List the installed Codex App Server's models and efforts.
+tree            Show the built-in routing tree offline.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
 `
@@ -49,6 +51,8 @@ config path     Print the user policy path.
 		command = "config path"
 	case slices.Equal(args, []string{"config", "init"}):
 		command = "config init"
+	case slices.Equal(args, []string{"tree"}):
+		command = "tree"
 	case slices.Equal(args, []string{"codex"}):
 		command = "codex"
 	case slices.Equal(args, []string{"codex", "--private"}):
@@ -68,6 +72,9 @@ config path     Print the user policy path.
 }
 
 func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writer) error {
+	if command == "tree" {
+		return printTree(out, explicitPath)
+	}
 	if command == "codex --catalog" {
 		models, err := loadCodexCatalog()
 		if err != nil {

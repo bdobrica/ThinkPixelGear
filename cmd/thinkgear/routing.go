@@ -13,7 +13,7 @@ import (
 )
 
 type localRubrics struct {
-	cuts            []float64
+	cuts            [2]float64
 	scope, followup rulePolicy
 }
 
@@ -31,7 +31,7 @@ func bundledRubrics() (localRubrics, error) {
 	if len(cuts) != 2 || !(0 < cuts[0] && cuts[0] < cuts[1] && cuts[1] < 1) {
 		return localRubrics{}, errors.New("invalid bundled complexity cuts")
 	}
-	rubrics := localRubrics{cuts: cuts}
+	rubrics := localRubrics{cuts: [2]float64(cuts)}
 	for _, rule := range bundled.Rules {
 		switch rule.ID {
 		case "scope":
@@ -96,6 +96,26 @@ type routeChoice struct {
 	rule, choice        string
 }
 
+type ruleResult struct {
+	id, choice, skipped string
+	weight              float64
+	scores              [2]float64
+}
+
+type routeDecision struct {
+	id int
+	routeChoice
+	path        [2]ruleResult
+	cuts        [2]float64
+	totals      [2]float64
+	weight      float64
+	scores      [2]float64
+	effortIndex int
+	effortCount int
+}
+
+const followupCondition = "same task with a prior prompt"
+
 func (r routeChoice) String() string {
 	return fmt.Sprintf("%s slot · %s · %s effort (%s · %s)", r.slot, r.model, r.effort, r.rule, r.choice)
 }
@@ -128,7 +148,7 @@ func scopeChoice(text string, repo repoFacts) string {
 	}
 }
 
-func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, models ordinaryBindings) (routeChoice, taskState) {
+func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, models ordinaryBindings) (routeDecision, taskState) {
 	text := strings.ToLower(strings.TrimSpace(prompt))
 	scope := scopeChoice(text, repo)
 	followup := prior.hasPriorPrompt && continuationText.MatchString(text)
@@ -142,10 +162,21 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 		next.resolution = prior.resolution
 	}
 
-	vector := r.scope.Choices[scope]
-	complexity, reasoning := vector[0], vector[1]
+	decision := routeDecision{
+		cuts: r.cuts,
+		path: [2]ruleResult{
+			{id: r.scope.ID, weight: r.scope.Weight, choice: scope, scores: [2]float64(r.scope.Choices[scope])},
+			{id: r.followup.ID, weight: r.followup.Weight},
+		},
+	}
+	followupResult := &decision.path[1]
 	decisiveRule, decisiveChoice := r.scope.ID, scope
-	if followup {
+	switch {
+	case !prior.hasPriorPrompt:
+		followupResult.skipped = "no prior prompt"
+	case !followup:
+		followupResult.skipped = "no same-task cue"
+	default:
 		choice := "unclear"
 		switch next.resolution {
 		case knownFix:
@@ -153,14 +184,25 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 		case openInvestigation:
 			choice = "investigation"
 		}
-		vector := r.followup.Choices[choice]
-		weight := r.scope.Weight + r.followup.Weight
-		complexity = (complexity*r.scope.Weight + vector[0]*r.followup.Weight) / weight
-		reasoning = (reasoning*r.scope.Weight + vector[1]*r.followup.Weight) / weight
+		followupResult.choice = choice
+		followupResult.scores = [2]float64(r.followup.Choices[choice])
 		if scope == "unclear" || (choice != "unclear" && r.followup.Weight >= r.scope.Weight) {
 			decisiveRule, decisiveChoice = r.followup.ID, choice
 		}
 	}
+	for _, step := range decision.path {
+		if step.skipped != "" {
+			continue
+		}
+		decision.weight += step.weight
+		for i, score := range step.scores {
+			decision.totals[i] += score * step.weight
+		}
+	}
+	for i, total := range decision.totals {
+		decision.scores[i] = total / decision.weight
+	}
+	complexity, reasoning := decision.scores[0], decision.scores[1]
 	slot := 0
 	switch {
 	case complexity >= r.cuts[1]:
@@ -171,7 +213,9 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 	binding := models.inOrder()[slot]
 	effort := binding.DefaultReasoning
 	if n := len(binding.ReasoningLevels); n > 0 {
-		effort = binding.ReasoningLevels[min(n-1, int(reasoning*float64(n)))]
+		decision.effortIndex, decision.effortCount = min(n-1, int(reasoning*float64(n))), n
+		effort = binding.ReasoningLevels[decision.effortIndex]
 	}
-	return routeChoice{ordinarySlots[slot], binding.ID, effort, decisiveRule, decisiveChoice}, next
+	decision.routeChoice = routeChoice{ordinarySlots[slot], binding.ID, effort, decisiveRule, decisiveChoice}
+	return decision, next
 }

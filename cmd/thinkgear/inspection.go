@@ -1,0 +1,83 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"text/tabwriter"
+)
+
+func printTree(out io.Writer, explicitPath string) error {
+	rubrics, err := bundledRubrics()
+	if err != nil {
+		return err
+	}
+	path, err := configPath(explicitPath)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && explicitPath == "" {
+		data = defaultPolicy
+	} else if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	p, err := decodePolicy(data)
+	if err != nil {
+		return fmt.Errorf("config %s: %w", path, err)
+	}
+
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "Built-in routing tree (local)")
+	for _, rule := range []rulePolicy{rubrics.scope, rubrics.followup} {
+		condition := "always"
+		if rule.ID == rubrics.followup.ID {
+			condition = followupCondition
+		}
+		fmt.Fprintf(table, "  %s · %s · weight %g\n", rule.ID, condition, rule.Weight)
+		for _, label := range slices.Sorted(maps.Keys(rule.Choices)) {
+			vector := rule.Choices[label]
+			fmt.Fprintf(table, "    %s\tC=%g R=%g\n", label, vector[0], vector[1])
+		}
+	}
+	fmt.Fprintln(table, cutSummary(rubrics.cuts))
+	for i, binding := range p.Models.inOrder() {
+		efforts := strings.Join(binding.ReasoningLevels, ", ")
+		if efforts == "" {
+			efforts = binding.DefaultReasoning
+			if efforts == "" {
+				efforts = "catalog default"
+			}
+		}
+		fmt.Fprintf(table, "  %s\t%s/%s\t%s\n", ordinarySlots[i], binding.Provider, binding.ID, efforts)
+	}
+	return table.Flush()
+}
+
+func cutSummary(cuts [2]float64) string {
+	return fmt.Sprintf("Complexity cuts · low < %g · medium [%g, %g) · high >= %g", cuts[0], cuts[0], cuts[1], cuts[1])
+}
+
+func (d routeDecision) explain() string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "Decision t%d · %s", d.id, d.String())
+	for _, step := range d.path {
+		if step.skipped != "" {
+			fmt.Fprintf(&out, "\n  %s · skipped (%s)", step.id, step.skipped)
+			continue
+		}
+		fmt.Fprintf(&out, "\n  %s · %s · weight %g · C=%g R=%g", step.id, step.choice, step.weight, step.scores[0], step.scores[1])
+	}
+	fmt.Fprintf(&out, "\n  C=%g / %g = %.6g · R=%g / %g = %.6g", d.totals[0], d.weight, d.scores[0], d.totals[1], d.weight, d.scores[1])
+	fmt.Fprintf(&out, "\n  %s", cutSummary(d.cuts))
+	if d.effortCount > 0 {
+		fmt.Fprintf(&out, "\n  Effort ladder index %d (zero-based, %d levels)", d.effortIndex, d.effortCount)
+	} else {
+		fmt.Fprint(&out, "\n  Fixed or catalog-default effort")
+	}
+	return out.String()
+}

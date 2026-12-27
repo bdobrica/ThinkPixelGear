@@ -109,6 +109,7 @@ type appServer struct {
 	stopReading  chan struct{}
 	lateReplies  map[string]bool
 	replyTimeout time.Duration
+	codexHome    string
 }
 
 var errRPCReplyTimeout = errors.New("timed out waiting for an App Server reply")
@@ -159,10 +160,13 @@ func (s *appServer) initialize(experimental bool) error {
 	if experimental {
 		params["capabilities"] = map[string]bool{"experimentalApi": true}
 	}
-	var initialized struct{}
+	var initialized struct {
+		CodexHome string
+	}
 	if err := s.call("initialize", params, &initialized); err != nil {
 		return err
 	}
+	s.codexHome = initialized.CodexHome
 	if err := s.write(map[string]string{"method": "initialized"}); err != nil {
 		return fmt.Errorf("send initialized: %w", err)
 	}

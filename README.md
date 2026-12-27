@@ -18,7 +18,7 @@ go run ./cmd/thinkgear codex
 
 Type a prompt to see its decision ID, selected slot, model, effort and decisive rule. Codex receives the original input and streams its answer. Enter `/why` to see the last decision’s rules, weighted scores, cutoffs, turn status and any reported token usage or reroute. Run `go run ./cmd/thinkgear tree` to see the configured local rules and ordinary bindings offline.
 
-The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. In the default strict mode, ThinkPixelGear reads the settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Run `thinkgear codex --single-request` to send the model and effort with the original input in one request. That mode has no separate settings acknowledgment.
+The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread by default. In strict mode, ThinkPixelGear reads the settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Run `thinkgear codex --single-request` to send the model and effort with the original input in one request. That mode has no separate settings acknowledgment.
 
 If the settings update reply times out, strict mode uses a fresh readback of the same idle thread. It sends the prompt only if the requested pair is verified. ThinkPixelGear sends turns through its own stdio session and holds prompts if Codex reports a collaboration preset. A cancellation received before submission keeps the prompt local. The next prompt gets a fresh decision and settings check. If the launcher loses the turn acknowledgment after submission, it ends the session with delivery unknown and never replays the prompt.
 
@@ -57,6 +57,14 @@ Suppose the README includes a `--timeout 10` example. Substitute a real flag fro
 | Optional follow-up — “Add the missing example for the case you found.” | Low · low | The investigation settled the behavior |
 
 After the edit, run `git diff` and check that only the README example changed. After the investigation, compare the answer with the parsing and config code. Enter `/why` after each turn to compare the requested pair with Codex’s settings readback, any reported reroute and the latest token counts. The observed model stays `unknown` when Codex reports no reroute. Use `/status` to check the thread ID across both turns.
+
+## Resume a task
+
+Start with `thinkgear codex --save`. After the first finished turn, copy the `s-…` session ID from the terminal or `/status`. Exit and run `thinkgear codex --resume SESSION_ID` from the same directory. You can also use `/resume SESSION_ID` before the first prompt in a new strict session.
+
+Resume returns to the saved provider and branch with the prior task state. The next prompt gets a fresh model and topic decision. Pins, one-shot choices and history grants expire on exit. Use `/task reset` when you start a new objective in the same conversation. It clears the task state and saves the reset.
+
+Codex keeps the transcript in its own local state. ThinkPixelGear stores an owner-only checkpoint under `$XDG_STATE_HOME/thinkgear/sessions` or `~/.local/state/thinkgear/sessions` on Linux, macOS and the BSDs. Resume checks the saved checkout, provider, reported account scope, sandbox, approvals and last turn. It requires the same protected paths and cross-provider history policy. Private conversations stay outside this feature. See the [session policy](PLAN.md#session-and-switching-policy) for the resume checks.
 
 ## Inspect a decision
 

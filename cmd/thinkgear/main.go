@@ -22,7 +22,7 @@ func main() {
 }
 
 func run(args []string, out, errOut io.Writer) int {
-	const usage = `Usage: thinkgear [--config FILE] codex [--private|--single-request]
+	const usage = `Usage: thinkgear [--config FILE] codex [--private|--single-request|--save|--resume SESSION_ID]
        thinkgear codex --catalog
        thinkgear [--config FILE] tree
        thinkgear [--config FILE] explain --last|DECISION_ID
@@ -33,6 +33,8 @@ func run(args []string, out, errOut io.Writer) int {
 codex           Check ordinary slots and open a Codex session.
 codex --private Open a verified offline session or hold input.
 codex --single-request Submit the selection with the prompt in one request.
+codex --save    Keep a resumable ordinary conversation and task checkpoint.
+codex --resume  Reopen a saved ordinary session for this checkout.
 codex --catalog List the installed Codex App Server's models and efforts.
 tree            Show the configured routing tree offline.
 explain         Show a saved decision for the current checkout.
@@ -79,6 +81,10 @@ config validate Check the user policy offline.
 		command = "codex --private"
 	case slices.Equal(args, []string{"codex", "--single-request"}):
 		command = "codex --single-request"
+	case slices.Equal(args, []string{"codex", "--save"}):
+		command = "codex --save"
+	case len(args) == 3 && args[0] == "codex" && args[1] == "--resume" && savedSessionID.MatchString(args[2]):
+		command = "codex --resume " + args[2]
 	case slices.Equal(args, []string{"codex", "--catalog"}) && explicitPath == "":
 		command = "codex --catalog"
 	default:
@@ -162,6 +168,7 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		cwd:              cwd,
 		privateLock:      lock,
 		recordHistory:    true,
+		saveSession:      command == "codex --save",
 	}
 	defer session.closeOrdinary()
 	defer session.releasePrivacyGuard()
@@ -199,7 +206,14 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		configured = current.Models.ordinaryBindings
 		return nil
 	}
-	if session.holdReason() == "" {
+	if id, resume := strings.CutPrefix(command, "codex --resume "); resume {
+		if err := session.resumeOrdinary(id); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, session.resumeStatus()); err != nil {
+			return err
+		}
+	} else if session.holdReason() == "" {
 		if err := session.setupOrdinary(p); err != nil {
 			return err
 		}

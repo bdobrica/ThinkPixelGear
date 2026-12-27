@@ -10,11 +10,16 @@ import (
 )
 
 type openedThread struct {
-	Thread        codexThread
-	Model         string          `json:"model"`
-	Provider      string          `json:"modelProvider"`
-	Effort        string          `json:"reasoningEffort"`
-	Collaboration json.RawMessage `json:"collaborationMode"`
+	Thread           codexThread
+	Model            string          `json:"model"`
+	Provider         string          `json:"modelProvider"`
+	Effort           string          `json:"reasoningEffort"`
+	Collaboration    json.RawMessage `json:"collaborationMode"`
+	InitialTurnsPage struct {
+		Data []struct {
+			ID, Status string
+		}
+	} `json:"initialTurnsPage"`
 	threadAccess
 }
 
@@ -145,17 +150,38 @@ func (s *promptSession) switchProvider(prompt string, decision *routeDecision) (
 		return codexThread{}, fmt.Errorf("the destination lacks the latest conversation. Use /history fresh %s to continue with separate history, pin an eligible slot on %s, or enable fork history and authorize sharing", dest, source.Provider)
 	}
 
-	if previous, ok := s.independentThreads[dest]; !fork && ok {
-		decision.providerHistoryMode = "reused independent thread"
-		decision.providerChange = fmt.Sprintf("Provider %s → %s · reused thread %s with separate conversation history. Checkout, approvals and sandbox preserved.", source.Provider, dest, previous.ID)
-		return previous, nil
+	if !fork {
+		previous := s.independentThreads[dest]
+		if c := s.checkpoint; previous.ID == "" && c != nil {
+			if branch, ok := c.record.Independent[dest]; ok {
+				opened, err := s.reopenBranch(c.record, branch)
+				if err != nil {
+					return codexThread{}, err
+				}
+				previous = opened.Thread
+				if s.independentThreads == nil {
+					s.independentThreads = make(map[string]codexThread)
+				}
+				s.independentThreads[dest] = previous
+			}
+		}
+		if previous.ID != "" {
+			decision.providerHistoryMode = "reused independent thread"
+			decision.providerChange = fmt.Sprintf("Provider %s → %s · reused thread %s with separate conversation history. Checkout, approvals and sandbox preserved.", source.Provider, dest, previous.ID)
+			return previous, nil
+		}
 	}
 	// Use the original host and checkout configuration for sandbox and tool
 	// limits. Passing a legacy sandbox mode could replace a named profile.
-	ephemeral := mode != "fork"
+	ephemeral := mode != "fork" && !s.saveSession
+	config := map[string]any{"memories": separateThreadMemory()}
+	if s.saveSession {
+		config = savedThreadConfig()
+	}
+	config["model_reasoning_effort"] = decision.effort
 	params := map[string]any{
 		"cwd": s.cwd, "ephemeral": ephemeral, "modelProvider": dest, "model": decision.model,
-		"config":         map[string]any{"model_reasoning_effort": decision.effort, "memories": separateThreadMemory()},
+		"config":         config,
 		"approvalPolicy": s.originalAccess.ApprovalPolicy, "approvalsReviewer": s.originalAccess.ApprovalsReviewer,
 	}
 	method, parent := "thread/start", ""

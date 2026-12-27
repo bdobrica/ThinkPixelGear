@@ -59,6 +59,9 @@ type promptSession struct {
 	seenThreads               map[string]bool
 	historyGrant              historyGrant
 	settingsUpdateUnavailable bool
+	saveSession               bool
+	checkpoint                *sessionCheckpoint
+	resumeBlocked             bool
 }
 
 func (s *promptSession) holdReason() string {
@@ -148,7 +151,7 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 	case "/exit":
 		return "", true
 	case "/help":
-		return "/status, /why, /help, /exit\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
+		return "/status, /why, /help, /exit\n/resume <saved-session-id>, /task reset\n/model <low|medium|high|sensitive> [effort], /sensitive, /auto\n/history <fresh|fork> <provider>, /privacy on|off, /privacy off --summary\n/summary discard clears a pending draft. During a turn, press Ctrl+C to cancel.", false
 	case "/approve", "/decline", "/cancel":
 		return "No approval or turn is active.", false
 	case "/status":
@@ -161,6 +164,9 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		status := "Ordinary session. No Codex thread or turn is active."
 		if s.thread.ID != "" {
 			status = "Ordinary session. Codex thread " + s.thread.ID + " is idle. Provider · " + s.thread.Provider + "."
+		}
+		if c := s.checkpoint; c != nil && c.published {
+			status += " Saved session " + c.record.ID + "."
 		}
 		if s.pin.slot != "" {
 			status += " Pinned " + s.pin.slot + " slot."
@@ -178,7 +184,15 @@ func (s *promptSession) handleControl(line string) (message string, exit bool) {
 		}
 		return "No routing decision yet.", false
 	case "/resume":
-		return "Resume is unavailable.", false
+		if err := s.resumeOrdinary(args); err != nil {
+			return "Resume held locally. " + err.Error() + ".", false
+		}
+		return s.resumeStatus(), false
+	case "/task":
+		if strings.EqualFold(args, "reset") {
+			return s.resetTask(), false
+		}
+		return "Use /task reset.", false
 	case "/summary":
 		if strings.EqualFold(args, "discard") && s.pendingSummary != "" {
 			s.pendingSummary = ""
@@ -253,15 +267,7 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 
 func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, out io.Writer, interrupt <-chan os.Signal) error {
 	defer func() { s.historyGrant = historyGrant{} }()
-	if !s.privateRequested && s.privateLock != "" {
-		if locked, err := privateLockPresent(s.privateLock); locked {
-			s.enterPrivacyHold()
-			s.privateProblem = "Reset or start a fresh private session"
-			if err != nil {
-				s.privateProblem = err.Error()
-			}
-		}
-	}
+	s.checkPrivacyLock()
 	reason := s.holdReason()
 	pin, source := s.pin, "pin"
 	if s.sensitiveOnce {
@@ -288,6 +294,9 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 	}
 	if reason == "" && pin.slot == "sensitive" && current.rubrics.topic == nil {
 		reason = sensitiveHold + " Enable the sensitive metric in the policy."
+	}
+	if c := s.checkpoint; reason == "" && c != nil && c.record.Disclosure != sessionDisclosure(current) {
+		reason = "The checkout's protected paths or history policy changed. Start a fresh session."
 	}
 	if reason != "" {
 		_, err := fmt.Fprintln(out, "Held locally. "+reason)
@@ -417,6 +426,7 @@ func (s *promptSession) submitOrdinaryPrompt(input string, lines *promptInput, o
 		nextTask.resolution = resolutionUnknown
 	}
 	s.task = nextTask
+	s.saveCheckpoint(out)
 	_, err = fmt.Fprintln(out, decision.turn)
 	return err
 }
@@ -468,11 +478,25 @@ func (s *promptSession) requestPrivacy() string {
 func (s *promptSession) enterPrivacyHold() {
 	s.closeOrdinary()
 	s.privateRequested = true
+	s.saveSession, s.resumeBlocked = false, true
 	s.sensitiveOnce, s.pin = false, modelPin{}
 	s.pendingSummary = ""
 	s.task, s.lastDecision = taskState{}, routeDecision{}
 	s.historySession = ""
 	s.specifications = specificationCache{}
+}
+
+func (s *promptSession) checkPrivacyLock() {
+	if s.privateRequested || s.privateLock == "" {
+		return
+	}
+	if locked, err := privateLockPresent(s.privateLock); locked {
+		s.enterPrivacyHold()
+		s.privateProblem = "Reset or start a fresh private session"
+		if err != nil {
+			s.privateProblem = err.Error()
+		}
+	}
 }
 
 func (s *promptSession) verifyPrivacyEntry() error {
@@ -605,6 +629,10 @@ func (s *promptSession) closeOrdinary() {
 	if s.server != nil {
 		s.server.close()
 		s.server = nil
+	}
+	if s.checkpoint != nil {
+		s.checkpoint.lock.Close()
+		s.checkpoint = nil
 	}
 	s.thread, s.threadStartErr = codexThread{}, nil
 	s.originalProvider, s.originalAccess = "", threadAccess{}

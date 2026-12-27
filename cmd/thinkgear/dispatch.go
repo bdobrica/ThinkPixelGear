@@ -27,7 +27,13 @@ func (s *appServer) openThread(method string, params map[string]any) (openedThre
 		return openedThread{}, err
 	}
 	thread := result.Thread
-	if err := checkCollaborationMode(result.Collaboration, thread.Collaboration); err != nil {
+	err := checkCollaborationMode(thread.Collaboration)
+	if err == nil && method == "thread/resume" {
+		err = checkResumeCollaboration(result.Collaboration, result.Model, result.Effort)
+	} else if err == nil {
+		err = checkCollaborationMode(result.Collaboration)
+	}
+	if err != nil {
 		return openedThread{}, err
 	}
 	if !validBindingValue(thread.ID) || !validBindingValue(thread.Provider) || thread.Status.Type != "idle" {
@@ -156,12 +162,29 @@ func (s *promptSession) ensureIdleThread() error {
 	if s.thread.ID == "" && s.threadStartErr == nil {
 		p := s.currentPolicy
 		switching := !s.singleRequest && p.rubrics.topic != nil && validateBinding(p.Models.Sensitive) == nil
-		save := switching && p.Switching.CrossProviderHistory == "fork"
+		save := s.saveSession || switching && p.Switching.CrossProviderHistory == "fork"
 		params := map[string]any{"cwd": s.cwd, "ephemeral": !save}
 		if switching {
 			params["config"] = map[string]any{"memories": separateThreadMemory()}
 		}
+		if s.saveSession {
+			if err := s.startCheckpoint(); err != nil {
+				s.threadStartErr = err
+				return err
+			}
+			params["config"] = savedThreadConfig()
+		}
 		started, err := s.server.openThread("thread/start", params)
+		if err == nil && s.checkpoint != nil {
+			branch := savedBranch{ID: started.Thread.ID, Provider: started.Thread.Provider}
+			if !nativeTurnID.MatchString(branch.ID) || !s.matchesSavedBranch(started.Thread, branch) ||
+				started.Provider != branch.Provider || !started.threadAccess.complete() {
+				err = errors.New("Codex did not open a saved ordinary thread with verifiable permissions")
+			} else {
+				s.checkpoint.record.OriginalProvider = branch.Provider
+				s.checkpoint.record.Access = sessionAccess(started.threadAccess, started.Thread.Environments)
+			}
+		}
 		s.threadStartErr = err
 		if err == nil {
 			s.thread, s.originalAccess = started.Thread, started.threadAccess

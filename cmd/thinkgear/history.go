@@ -38,22 +38,30 @@ func userStateDir() (string, error) {
 }
 
 func decisionHistoryPath(d disclosureCheck) (string, error) {
-	base, err := userStateDir()
+	dir, key, err := checkoutState(d, "history")
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "history")
+	return filepath.Join(dir, key+".jsonl"), nil
+}
+
+func checkoutState(d disclosureCheck, kind string) (dir, key string, err error) {
+	base, err := userStateDir()
+	if err != nil {
+		return "", "", err
+	}
+	dir = filepath.Join(base, kind)
 	checkout, err := filepath.EvalSymlinks(d.roots[len(d.roots)-1])
 	if err != nil {
-		return "", errors.New("could not verify the checkout for decision history")
+		return "", "", errors.New("could not verify the checkout for local state")
 	}
 	for _, root := range append([]string{checkout}, d.roots...) {
 		rel, err := filepath.Rel(root, dir)
 		if err != nil || filepath.IsLocal(rel) || !stateOutsideCheckout(dir, root) {
-			return "", errors.New("decision history must be outside the checkout")
+			return "", "", errors.New("local state must be outside the checkout")
 		}
 	}
-	return filepath.Join(dir, fmt.Sprintf("%x.jsonl", sha256.Sum256([]byte(checkout)))), nil
+	return dir, fmt.Sprintf("%x", sha256.Sum256([]byte(checkout))), nil
 }
 
 func currentDecisionHistory() (string, error) {
@@ -116,6 +124,18 @@ func saveDecisionHistory(path string, record decisionRecord, limit int) error {
 		return err
 	}
 	lines = append(lines[max(0, len(lines)-limit+1):], line)
+	return publishStateFile(path, func(f *os.File) error {
+		for _, line := range lines {
+			if _, err := f.Write(append(line, '\n')); err != nil {
+				return errHistoryStorage
+			}
+		}
+		return nil
+	})
+}
+
+// The caller holds the state file's writer lock.
+func publishStateFile(path string, write func(*os.File) error) error {
 	temp := path + ".tmp"
 	if err := removeHistoryFile(temp); err != nil {
 		return err
@@ -126,10 +146,8 @@ func saveDecisionHistory(path string, record decisionRecord, limit int) error {
 	}
 	defer os.Remove(temp)
 	defer f.Close()
-	for _, line := range lines {
-		if _, err := f.Write(append(line, '\n')); err != nil {
-			return errHistoryStorage
-		}
+	if err := write(f); err != nil {
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		return errHistoryStorage

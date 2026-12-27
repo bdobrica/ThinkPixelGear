@@ -90,7 +90,7 @@ Follow the [working agreement](AGENTS.md). Work in checklist order. Each ID iden
 
 **Milestone 3.** A developer can resume, understand an escalation, compare switch costs and observe the stock CLI without changing its choices. See [session policy](PLAN.md#session-and-switching-policy), [agent integrations](PLAN.md#agent-integrations) and [evaluation](PLAN.md#evidence-and-evaluation).
 
-- [ ] **GEAR-018** Persist minimal ordinary task state. Add explicit session resume and task reset. Reject private thread IDs. Restore provider, active branch, data permissions and task state. Reevaluate the next topic independently. A second checkout cannot inherit a pending choice.
+- [x] **GEAR-018** Persist minimal ordinary task state. Add explicit session resume and task reset. Reject private thread IDs. Restore provider, active branch, data permissions and task state. Reevaluate the next topic independently. A second checkout cannot inherit a pending choice.
 - [ ] **GEAR-019** Use the GEAR-051 outcome tags to track failed attempts, corrections, progress and active task time. Apply configurable floors and decay. Compare a productive eight-hour session with an unresolved task after two failed approaches.
 - [ ] **GEAR-020** Read the last comparable cache observations and implement the downgrade rule. Check a near-boundary downgrade with fresh, missing and stale data. A required upgrade must still occur.
 - [ ] **GEAR-021** Embed a reversible, recommendation-only Codex hook. Support `thinkgear install codex` and `thinkgear uninstall codex`. Check the trusted hook leaves stdout empty, makes no model change and preserves other hooks. Suppress duplicate scoring inside the launcher. Label shadow recommendations clearly in watch and explain.

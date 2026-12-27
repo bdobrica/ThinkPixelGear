@@ -64,6 +64,7 @@ type routeDecision struct {
 	configured          modelSettings
 	settingsStatus      string
 	turn                hostTurn
+	classifierProvider  string
 	classifierCalls     int
 	classifierTime      time.Duration
 	recordedDispatch    string
@@ -137,10 +138,10 @@ func scopeChoice(text string, repo repoFacts) string {
 }
 
 func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, models ordinaryBindings) (routeDecision, taskState) {
-	return r.evaluateWithJev(prompt, repo, prior, models, nil)
+	return r.evaluateWithClassifier(prompt, repo, prior, models, nil)
 }
 
-func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskState, models ordinaryBindings, jev *jevEvaluation) (routeDecision, taskState) {
+func (r localRubrics) evaluateWithClassifier(prompt string, repo repoFacts, prior taskState, models ordinaryBindings, evaluator *classifierEvaluation) (routeDecision, taskState) {
 	text := strings.ToLower(strings.TrimSpace(prompt))
 	scope := scopeChoice(text, repo)
 	correction, progress := correctionCue.MatchString(text), progressCue.MatchString(text)
@@ -175,7 +176,7 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 	state := make(map[string]any)
 	stateValue := func(field string) any {
 		if _, ok := state[field]; !ok {
-			state[field] = jevState(field, text, repo, prior, sameTask)
+			state[field] = classifierState(field, text, repo, prior, sameTask)
 		}
 		return state[field]
 	}
@@ -189,8 +190,8 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 			}
 			decision.path[i].elapsed = time.Since(start)
 		}
-		if jev != nil {
-			jev.evaluateWave(r.rules, wave, decision.path, stateValue)
+		if evaluator != nil {
+			evaluator.evaluateWave(r.rules, wave, decision.path, stateValue)
 		}
 		for _, i := range wave {
 			rule, step := r.rules[i], &decision.path[i]
@@ -223,8 +224,9 @@ func (r localRubrics) evaluateWithJev(prompt string, repo repoFacts, prior taskS
 			decisive = step
 		}
 	}
-	if jev != nil {
-		decision.classifierCalls, decision.classifierTime = jev.calls, jev.elapsed
+	if evaluator != nil {
+		decision.classifierProvider = evaluator.provider
+		decision.classifierCalls, decision.classifierTime = evaluator.calls, evaluator.elapsed
 	}
 	decision.routeChoice = routeChoice{rule: decisive.id, choice: decisive.choice}
 	decision.selectModel(models, r.defaultSlot)

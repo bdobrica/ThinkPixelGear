@@ -33,6 +33,9 @@ func run(args []string, out, errOut io.Writer) int {
        thinkgear watch
        thinkgear history clear
        thinkgear install codex | uninstall codex
+       thinkgear [--config FILE] decisions use openai|local
+       thinkgear [--config FILE] auth status
+       thinkgear auth set openai | auth remove openai
        thinkgear [--config FILE] doctor
        thinkgear [--config FILE] config init|path|validate
 
@@ -48,6 +51,8 @@ watch           Follow newly saved decisions for the current checkout.
 history clear   Delete saved decisions for the current checkout.
 install codex   Register the recommendation-only Codex hook for review.
 uninstall codex Remove ThinkPixelGear's Codex hook registration.
+decisions use   Choose OpenAI Decisions or local scoring.
+auth            Manage the OpenAI Decisions credential.
 doctor          Verify the offline private profile without opening a session.
 config init     Create the default user policy if it is absent.
 config path     Print the user policy path.
@@ -88,6 +93,13 @@ config validate Check the user policy offline.
 		command = "install codex"
 	case explicitPath == "" && slices.Equal(args, []string{"uninstall", "codex"}):
 		command = "uninstall codex"
+	case slices.Equal(args, []string{"auth", "status"}):
+		command = "auth status"
+	case explicitPath == "" && len(args) == 3 && args[0] == "auth" && args[2] == "openai" &&
+		(args[1] == "set" || args[1] == "remove"):
+		command = strings.Join(args, " ")
+	case len(args) == 3 && args[0] == "decisions" && args[1] == "use" && (args[2] == "local" || args[2] == "openai"):
+		command = strings.Join(args, " ")
 	case slices.Equal(args, []string{"doctor"}):
 		command = "doctor"
 	case slices.Equal(args, []string{"codex"}):
@@ -139,9 +151,18 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		}
 		return printCatalog(out, models)
 	}
+	if command == "auth set openai" || command == "auth remove openai" {
+		return manageOpenAICredential(command, in, out, openAIStore)
+	}
 	path, err := configPath(explicitPath)
 	if err != nil {
 		return err
+	}
+	if command == "auth status" {
+		return printDecisionAuthStatus(path, out, openAIStore)
+	}
+	if provider, ok := strings.CutPrefix(command, "decisions use "); ok {
+		return useDecisions(path, provider, in, out, openAIStore)
 	}
 	if command == "config path" {
 		_, err := fmt.Fprintln(out, path)
@@ -187,7 +208,7 @@ func runCommand(command, explicitPath string, in io.Reader, out, prompts io.Writ
 		singleRequest:    command == "codex --single-request",
 		policyPath:       path,
 		currentPolicy:    p,
-		jevClient:        jevHTTPClient,
+		classifierClient: classifierHTTPClient,
 		cwd:              cwd,
 		privateLock:      lock,
 		recordHistory:    true,

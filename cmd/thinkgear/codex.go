@@ -40,10 +40,12 @@ func openAppServer(ctx context.Context, experimental bool) (*appServer, error) {
 	// and transport errors without forwarding the child's diagnostic stream.
 	env := cmd.Environ()
 	cmd.Env = make([]string, 0, len(env))
+	openAIKeyName := openAICredentialEnv()
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
 		name = strings.ToUpper(name)
-		if slices.Contains(decisionCredentialNames, name) || name == jevBaseURLEnv || name == codexLauncherEnv {
+		if slices.Contains(decisionCredentialNames, name) || name == jevBaseURLEnv || name == codexLauncherEnv ||
+			name == openAIKeyEnv || name == openAIKeyName {
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)

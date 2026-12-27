@@ -35,13 +35,15 @@ func TestCodexStrictHoldsAfterRemap(t *testing.T) {
 	t.Setenv("TYPESAFE_API_KEY", "synthetic-jev-value")
 	t.Setenv("JEV_API_KEY", "synthetic-hosted-jev-value")
 	t.Setenv("JEV_BASE_URL", hostedJevURL)
-	t.Setenv("THINKGEAR_OPENAI_API_KEY", "synthetic-openai-value")
+	t.Setenv(openAICredential, "synthetic-openai-value")
+	t.Setenv(openAIKeyEnv, agentOpenAIKey)
+	t.Setenv(agentOpenAIKey, "synthetic-aliased-openai-value")
 	catalog, err := json.Marshal([]catalogModel{testCatalogModel("gpt-6-luna", "medium", "low", "medium", "high")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
-if [ "${TYPESAFE_API_KEY+x}${JEV_API_KEY+x}${JEV_BASE_URL+x}${THINKGEAR_OPENAI_API_KEY+x}" ]; then
+if [ "${TYPESAFE_API_KEY+x}${JEV_API_KEY+x}${JEV_BASE_URL+x}${THINKGEAR_OPENAI_API_KEY+x}${OPENAI_API_KEY+x}${THINKGEAR_OPENAI_KEY_ENV+x}" ]; then
     printf 'credential inherited\n' >> "$GEAR_FIXTURE_LOG"
     exit 1
 fi
@@ -68,6 +70,7 @@ done
 		"TYPESAFE_API_KEY=synthetic-jev-value",
 		"Here is synthetic-hosted-jev-value",
 		"Here is synthetic-openai-value",
+		"Here is synthetic-aliased-openai-value",
 		"Read .env.local before changing the flag.",
 		"/sensitive", "/why", "Check the sensitive fixture.",
 		"/privacy on", "/auto", "Check the private fixture.",
@@ -90,7 +93,7 @@ done
 		"Ordinary session. No Codex thread or turn is active.":                         1,
 		"Ordinary session. Codex thread fixture-thread is idle.":                       1,
 		"No routing decision yet.":                                                     3,
-		"Held locally. The prompt appears to contain a credential.":                    3,
+		"Held locally. The prompt appears to contain a credential.":                    4,
 		"Held locally. The prompt names a protected path.":                             2,
 		"Held locally. " + sensitiveHold:                                               1,
 		"Held locally. " + privateHold:                                                 4,

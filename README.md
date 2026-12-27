@@ -132,7 +132,17 @@ Run `thinkgear config validate`, then open `thinkgear codex` and ask an ordinary
 
 All Jev batches for a turn share `router.decision_timeout_ms` (1000 ms by default). Adjust it in the existing `[router]` table if the gateway needs more time. If a key or field is unavailable, the request fails, or an answer is missing, invalid or below 0.5 confidence, the affected rules score locally. The launcher prints each fallback reason once before submission and shows it on the affected rules in `/why`. A coding provider rejection ends the attempt without resubmitting the prompt.
 
-Keep credentials out of TOML and command arguments. The [Jev checklist](TODO.md#connect-jev) tracks the planned credential-store and activation commands. [OpenAI Decisions](PLAN.md#decision-services) is a planned alternative.
+Keep credentials out of TOML and command arguments. The [Jev checklist](TODO.md#connect-jev) tracks its credential-store and activation commands.
+
+## Add OpenAI Decisions
+
+Use a separate OpenAI API key for the classifier. On Linux with `secret-tool` and an available Secret Service, run `thinkgear auth set openai` to save it with masked entry. You can also supply `THINKGEAR_OPENAI_API_KEY` through your usual secret environment setup. The environment value takes precedence over the stored key.
+
+If you prefer the name `OPENAI_API_KEY`, set it to the Decisions key and export `THINKGEAR_OPENAI_KEY_ENV=OPENAI_API_KEY` for ThinkPixelGear. With that selection, ThinkPixelGear removes `OPENAI_API_KEY` from the Codex child environment. Use your Codex sign-in or separate coding-provider credentials for the coding session.
+
+Run `thinkgear decisions use openai` and review the endpoint and proposed fields. By default it proposes the three fields used by scope and follow-up. Approve once to save them in your user policy outside the checkout. The next eligible prompt in `thinkgear codex` shows the exact coarse state before sending it. The classifier uses `gpt-6-luna` independently of the coding model. [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions)
+
+Use `/why` or `thinkgear explain --last` to inspect the accepted scores, latency and any local fallbacks. Each missing, invalid, refused or low-confidence answer falls back for its own rule. `thinkgear auth status` shows the key source and approved OpenAI fields. Use `thinkgear decisions use local` to stop external scoring and `thinkgear auth remove openai` to clear the stored entry.
 
 ## Choose optional metrics
 

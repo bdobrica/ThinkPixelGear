@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var decisionCredentialNames = []string{jevCredential, hostedJevKey, "THINKGEAR_OPENAI_API_KEY"}
+var decisionCredentialNames = []string{jevCredential, hostedJevKey, openAICredential}
 
 var credentialText = regexp.MustCompile(`(?i)\b(?:[a-z][a-z0-9_-]*[_-])?(?:api[_-]?key|access[_-]?token|password|client[_-]?secret)["']?\s*[:=]\s*["']?[^\s"']` +
 	`|\bauthorization["']?\s*:\s*bearer\s+\S|-----begin [a-z ]*private key-----|\bsk-[a-z0-9_-]{16,}`)
@@ -79,7 +79,7 @@ func (d disclosureCheck) checkPrompt(text string) string {
 	if credentialText.MatchString(text) {
 		return "The prompt appears to contain a credential."
 	}
-	for _, name := range decisionCredentialNames {
+	for _, name := range append(decisionCredentialNames, openAICredentialEnv()) {
 		if value := os.Getenv(name); value != "" && strings.Contains(text, value) {
 			return "The prompt appears to contain a credential."
 		}

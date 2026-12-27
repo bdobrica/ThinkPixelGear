@@ -28,14 +28,22 @@ func printTree(out io.Writer, explicitPath string) error {
 	}
 
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	if p.Router.DecisionProvider == "jev" {
-		fmt.Fprintln(table, "Configured routing tree (Jev with local fallback)")
-		fields := strings.Join(p.Sharing.Jev.RemoteFields, ", ")
+	provider := p.Router.DecisionProvider
+	service := classifierName(provider)
+	allowed := p.Sharing.remoteFields(provider)
+	if provider != "local" {
+		fmt.Fprintf(table, "Configured routing tree (%s with local fallback)\n", service)
+		fields := strings.Join(allowed, ", ")
 		if fields == "" {
 			fields = "none"
 		}
-		fmt.Fprintf(table, "Jev allowed fields · %s\n", fields)
-		fmt.Fprintf(table, "Jev deadline · %d ms per decision · minimum confidence %g\n", p.Router.DecisionTimeoutMS, jevMinConfidence)
+		minConfidence := jevMinConfidence
+		if provider == "openai" {
+			minConfidence = openAIMinConfidence
+			fmt.Fprintf(table, "OpenAI Decisions model · %s\n", openAIDecisionsModel)
+		}
+		fmt.Fprintf(table, "%s allowed fields · %s\n", service, fields)
+		fmt.Fprintf(table, "%s deadline · %d ms per decision · minimum confidence %g\n", service, p.Router.DecisionTimeoutMS, minConfidence)
 	} else {
 		fmt.Fprintln(table, "Configured routing tree (local)")
 	}
@@ -45,12 +53,12 @@ func printTree(out io.Writer, explicitPath string) error {
 			fmt.Fprintf(table, "    Needs %s\n", strings.Join(rule.needs, ", "))
 		}
 		fmt.Fprintf(table, "    Inputs %s\n", strings.Join(rule.inputs, ", "))
-		if p.Router.DecisionProvider == "jev" {
+		if provider != "local" {
 			evaluator := "local"
 			if rule.configured {
-				evaluator = "Jev when eligible"
-				if field := rule.missingJevField(p.Sharing.Jev.RemoteFields); field != "" {
-					evaluator = "local · Jev field not approved · " + field
+				evaluator = service + " when eligible"
+				if field := rule.missingRemoteField(allowed); field != "" {
+					evaluator = "local · " + service + " field not approved · " + field
 				}
 			}
 			fmt.Fprintf(table, "    Evaluator · %s\n", evaluator)
@@ -150,7 +158,10 @@ func (d routeDecision) explain() string {
 			fmt.Fprintf(&out, " · %s", step.evidence)
 		}
 		if step.judgment != nil {
-			fmt.Fprintf(&out, " · evaluator Jev · confidence %.6g", step.judgment.confidence)
+			fmt.Fprintf(&out, " · evaluator %s", classifierName(d.classifierProvider))
+			if confidence := step.judgment.confidence; confidence != nil {
+				fmt.Fprintf(&out, " · confidence %.6g", *confidence)
+			}
 			for _, label := range localRuleSpecs[step.id].choices {
 				fmt.Fprintf(&out, " · P(%s)=%.6g", label, step.judgment.probabilities[label])
 			}
@@ -164,7 +175,7 @@ func (d routeDecision) explain() string {
 		}
 	}
 	if d.classifierCalls > 0 {
-		fmt.Fprintf(&out, "\n  Jev requests · %d · latency %s", d.classifierCalls, d.classifierTime.Round(time.Microsecond))
+		fmt.Fprintf(&out, "\n  %s requests · %d · latency %s", classifierName(d.classifierProvider), d.classifierCalls, d.classifierTime.Round(time.Microsecond))
 	}
 	if d.weight == 0 {
 		fmt.Fprint(&out, "\n  C=unknown · R=unknown · total weight 0")

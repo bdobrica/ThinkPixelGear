@@ -48,6 +48,16 @@ type sharingPolicy struct {
 	OpenAI         serviceSharing `toml:"openai"`
 }
 
+// Keep the default activation fields first, followed by the optional bootstrap input.
+var decisionFields = []string{"prompt_summary", "repo_profile", "task_state", "specification_summary"}
+
+func (s sharingPolicy) remoteFields(provider string) []string {
+	if provider == "openai" {
+		return s.OpenAI.RemoteFields
+	}
+	return s.Jev.RemoteFields
+}
+
 type rulePolicy struct {
 	ID        string               `toml:"id"`
 	Evaluator string               `toml:"evaluator"`
@@ -117,7 +127,7 @@ func initializePolicy(path string) (policy, error) {
 		if _, err := decodePolicy(defaultPolicy); err != nil {
 			return policy{}, fmt.Errorf("invalid bundled policy: %w", err)
 		}
-		if err := writeInitialPolicy(path); err != nil {
+		if err := writeNewPolicy(path, defaultPolicy); err != nil && !errors.Is(err, os.ErrExist) {
 			return policy{}, fmt.Errorf("initialize config: %w", err)
 		}
 		data, err = os.ReadFile(path)
@@ -141,7 +151,7 @@ func decodePolicyFile(path string, data []byte, err error) (policy, error) {
 	return loaded, nil
 }
 
-func writeInitialPolicy(path string) error {
+func writeNewPolicy(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -151,15 +161,12 @@ func writeInitialPolicy(path string) error {
 		return err
 	}
 	defer os.Remove(file.Name())
-	_, writeErr := file.Write(defaultPolicy)
+	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
 	// Link publishes the completed file only if no concurrent writer won.
-	if err := os.Link(file.Name(), path); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	return nil
+	return os.Link(file.Name(), path)
 }
 
 func decodePolicy(data []byte) (policy, error) {
@@ -321,16 +328,18 @@ func (p policy) validateDecisionPolicy() error {
 	default:
 		return errors.New("router.decision_provider must be local, jev or openai")
 	}
-	if p.Router.DecisionProvider == "jev" {
+	if p.Router.DecisionProvider != "local" {
 		ms := int64(p.Router.DecisionTimeoutMS)
 		if ms <= 0 || ms > math.MaxInt64/int64(time.Millisecond) {
 			return errors.New("router.decision_timeout_ms must be a positive duration in milliseconds")
 		}
 	}
-	for i, field := range p.Sharing.Jev.RemoteFields {
-		if !slices.Contains([]string{"prompt_summary", "repo_profile", "task_state", "specification_summary"}, field) ||
-			slices.Contains(p.Sharing.Jev.RemoteFields[:i], field) {
-			return errors.New("sharing.jev.remote_fields contains an unknown or duplicate field")
+	for _, provider := range []string{"jev", "openai"} {
+		fields := p.Sharing.remoteFields(provider)
+		for i, field := range fields {
+			if !slices.Contains(decisionFields, field) || slices.Contains(fields[:i], field) {
+				return fmt.Errorf("sharing.%s.remote_fields contains an unknown or duplicate field", provider)
+			}
 		}
 	}
 	return nil

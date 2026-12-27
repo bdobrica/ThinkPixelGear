@@ -66,7 +66,7 @@ func TestReviewedPrivateSummary(t *testing.T) {
 						return "", nil
 					},
 				},
-				jevClient: &http.Client{Transport: jevTransportFunc(func(*http.Request) (*http.Response, error) {
+				classifierClient: &http.Client{Transport: jevTransportFunc(func(*http.Request) (*http.Response, error) {
 					t.Fatal("reviewed handoff must be resolved locally")
 					return nil, nil
 				})},

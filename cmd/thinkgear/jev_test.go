@@ -99,7 +99,7 @@ func TestJevOrdinaryFollowup(t *testing.T) {
 	session := promptSession{
 		cwd: repo, policyPath: path, currentPolicy: loaded, bindings: loaded.Models.ordinaryBindings,
 		singleRequest: true, server: server,
-		setupOrdinary: func(policy) error { return nil }, jevClient: client,
+		setupOrdinary: func(policy) error { return nil }, classifierClient: client,
 	}
 	defer session.closeOrdinary()
 	input := io.MultiReader(
@@ -163,7 +163,7 @@ func TestJevDependentRulesUseWinningChoiceAndTheirOwnFields(t *testing.T) {
 	calls := 0
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	jev := &jevEvaluation{
+	jev := &classifierEvaluation{
 		ctx: ctx, preview: io.Discard, endpoint: jevEndpoint,
 		fields: []string{"prompt_summary", "repo_profile", "task_state", "specification_summary"},
 		client: &http.Client{Transport: jevTransportFunc(func(req *http.Request) (*http.Response, error) {
@@ -186,12 +186,12 @@ func TestJevDependentRulesUseWinningChoiceAndTheirOwnFields(t *testing.T) {
 	repo := repoFacts{isNew: true, specification: func() specificationEvidence {
 		return specificationEvidence{readable: true, design: true, test: true}
 	}}
-	d, _ := p.rubrics.evaluateWithJev("Fix a typo.", repo, taskState{}, p.Models.ordinaryBindings, jev)
+	d, _ := p.rubrics.evaluateWithClassifier("Fix a typo.", repo, taskState{}, p.Models.ordinaryBindings, jev)
 	if calls != 2 || d.path[1].skipped != "no prior turn" || d.path[2].judgment == nil || d.slot != "medium" {
 		t.Fatal(d.explain())
 	}
 	jev.fields = []string{"prompt_summary"}
-	d, _ = p.rubrics.evaluateWithJev("Fix a typo.", repo, taskState{}, p.Models.ordinaryBindings, jev)
+	d, _ = p.rubrics.evaluateWithClassifier("Fix a typo.", repo, taskState{}, p.Models.ordinaryBindings, jev)
 	if calls != 2 || d.path[0].classifierFallback != "Jev field not approved · repo_profile" || d.slot != "low" {
 		t.Fatal(d.explain())
 	}
@@ -228,7 +228,7 @@ func TestJevRequiresOptInOutsideCheckout(t *testing.T) {
 			}
 			var preview bytes.Buffer
 			jev := newJevEvaluation(t.Context(), p, trial.path, check, &preview, nil)
-			d, _ := p.rubrics.evaluateWithJev("Fix a typo in cli.go.", repoFacts{}, taskState{}, p.Models.ordinaryBindings, jev)
+			d, _ := p.rubrics.evaluateWithClassifier("Fix a typo in cli.go.", repoFacts{}, taskState{}, p.Models.ordinaryBindings, jev)
 			if d.slot != "low" || !strings.Contains(d.path[0].classifierFallback, trial.fallback) || preview.Len() != 0 {
 				t.Fatal(d.explain())
 			}
@@ -376,7 +376,7 @@ func TestJevFallbackSession(t *testing.T) {
 			}()
 			session := promptSession{
 				cwd: repo, policyPath: path, currentPolicy: p, bindings: p.Models.ordinaryBindings,
-				singleRequest: true, server: server, jevClient: client,
+				singleRequest: true, server: server, classifierClient: client,
 				setupOrdinary: func(policy) error { return nil },
 				task:          taskState{hasPriorTurn: true, resolution: knownFix},
 			}
@@ -436,7 +436,7 @@ func TestJevBatchesShareDeadline(t *testing.T) {
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	calls := 0
-	jev := &jevEvaluation{
+	jev := &classifierEvaluation{
 		ctx: ctx, preview: io.Discard, endpoint: jevEndpoint,
 		fields: []string{"prompt_summary", "repo_profile", "task_state", "specification_summary"},
 		client: &http.Client{Transport: jevTransportFunc(func(req *http.Request) (*http.Response, error) {
@@ -455,7 +455,7 @@ func TestJevBatchesShareDeadline(t *testing.T) {
 	repo := repoFacts{isNew: true, specification: func() specificationEvidence {
 		return specificationEvidence{readable: true, design: true, test: true}
 	}}
-	d, _ := p.rubrics.evaluateWithJev("Build a CSV importer.", repo, taskState{}, p.Models.ordinaryBindings, jev)
+	d, _ := p.rubrics.evaluateWithClassifier("Build a CSV importer.", repo, taskState{}, p.Models.ordinaryBindings, jev)
 	if calls != 2 || d.classifierCalls != 2 || d.path[0].judgment == nil ||
 		d.path[2].judgment != nil || d.path[2].classifierFallback != "Jev deadline exceeded" ||
 		d.path[2].choice != "actionable" || d.slot != "medium" {

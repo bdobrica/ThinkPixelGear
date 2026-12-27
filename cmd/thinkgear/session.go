@@ -37,7 +37,7 @@ type promptSession struct {
 	setupOrdinary             func(policy) error
 	policyPath                string
 	currentPolicy             policy
-	jevClient                 *http.Client
+	classifierClient          *http.Client
 	specifications            specificationCache
 	bindings                  ordinaryBindings
 	catalog                   []catalogModel
@@ -519,7 +519,7 @@ func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writ
 	if !classifierAllowed {
 		prior = taskState{}
 	}
-	if !classifierAllowed || current.Router.DecisionProvider != "jev" {
+	if !classifierAllowed || current.Router.DecisionProvider == "local" {
 		decision, next := current.rubrics.evaluate(input, repo, prior, s.bindings)
 		return decision, next, nil
 	}
@@ -527,9 +527,14 @@ func (s *promptSession) evaluatePrompt(current policy, input string, out io.Writ
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(current.Router.DecisionTimeoutMS)*time.Millisecond)
 	defer cancel()
-	jev := newJevEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.jevClient)
-	decision, next := current.rubrics.evaluateWithJev(input, repo, prior, s.bindings, jev)
-	return decision, next, jev.err
+	var evaluator *classifierEvaluation
+	if current.Router.DecisionProvider == "openai" {
+		evaluator = newOpenAIEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.classifierClient)
+	} else {
+		evaluator = newJevEvaluation(ctx, current, s.policyPath, s.disclosure, out, s.classifierClient)
+	}
+	decision, next := current.rubrics.evaluateWithClassifier(input, repo, prior, s.bindings, evaluator)
+	return decision, next, evaluator.err
 }
 
 func (s *promptSession) reloadPolicy() (policy, error) {

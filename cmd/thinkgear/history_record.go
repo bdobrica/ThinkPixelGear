@@ -47,6 +47,8 @@ type decisionRecord struct {
 	EffortPinned  bool              `json:"effort_pinned,omitempty"`
 	JevCalls      int               `json:"jev_calls,omitempty"`
 	JevElapsed    time.Duration     `json:"jev_elapsed_ns,omitempty"`
+	OpenAICalls   int               `json:"openai_calls,omitempty"`
+	OpenAIElapsed time.Duration     `json:"openai_elapsed_ns,omitempty"`
 	Elapsed       time.Duration     `json:"elapsed_ns"`
 }
 
@@ -108,7 +110,7 @@ type decisionStep struct {
 	Weighted      [2]float64         `json:"weighted_scores"`
 	Sensitivity   *float64           `json:"sensitivity,omitempty"`
 	Probabilities map[string]float64 `json:"probabilities,omitempty"`
-	Confidence    float64            `json:"confidence,omitempty"`
+	Confidence    *float64           `json:"confidence,omitempty"`
 	Fallback      string             `json:"classifier_fallback,omitempty"`
 	Elapsed       time.Duration      `json:"elapsed_ns"`
 }
@@ -134,9 +136,14 @@ func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog
 		Requested: decisionSettings{historyIdentifier(d.provider), historyIdentifier(d.model), historyIdentifier(d.effort)},
 		Dispatch:  d.recordedDispatch, SettingsCheck: d.settingsStatus, HistoryMode: d.providerHistoryMode,
 		TurnStatus: d.turn.Status, Usage: d.turn.usage, EffortIndex: d.effortIndex, EffortCount: d.effortCount,
-		EffortPinned: d.effortPinned, JevCalls: d.classifierCalls, JevElapsed: d.classifierTime, Elapsed: elapsed,
+		EffortPinned: d.effortPinned, Elapsed: elapsed,
 		Task:  d.taskAdjustment,
 		Cache: d.cacheAdjustment,
+	}
+	if d.classifierProvider == "openai" {
+		record.OpenAICalls, record.OpenAIElapsed = d.classifierCalls, d.classifierTime
+	} else {
+		record.JevCalls, record.JevElapsed = d.classifierCalls, d.classifierTime
 	}
 	if d.providerHistoryMode != "" {
 		record.ProviderFrom = historyIdentifier(from)
@@ -168,6 +175,9 @@ func makeDecisionRecord(p policy, d routeDecision, session, from string, catalog
 		}
 		if step.judgment != nil {
 			item.Evaluator = "jev"
+			if d.classifierProvider == "openai" {
+				item.Evaluator = "openai"
+			}
 			item.Probabilities, item.Confidence = step.judgment.probabilities, step.judgment.confidence
 		}
 		record.Steps = append(record.Steps, item)
@@ -216,6 +226,10 @@ func (r decisionRecord) decision() routeDecision {
 		outcome:         r.Outcome,
 		taskAdjustment:  r.Task,
 		cacheAdjustment: r.Cache,
+	}
+	if r.OpenAICalls > 0 {
+		d.classifierProvider = "openai"
+		d.classifierCalls, d.classifierTime = r.OpenAICalls, r.OpenAIElapsed
 	}
 	d.fallback = r.Fallback
 	if r.Configured != nil {

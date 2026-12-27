@@ -14,7 +14,7 @@ func TestPrivateConversationDoesNotCreateOrdinaryDecisions(t *testing.T) {
 	var sent, out bytes.Buffer
 	s := promptSession{privateRequested: true}
 	s.currentPolicy.Router.DecisionProvider = "jev"
-	s.jevClient = &http.Client{Transport: jevTransportFunc(func(*http.Request) (*http.Response, error) {
+	s.classifierClient = &http.Client{Transport: jevTransportFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("an active private conversation contacted Jev")
 		return nil, nil
 	})}

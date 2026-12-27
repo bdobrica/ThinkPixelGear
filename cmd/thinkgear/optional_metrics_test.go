@@ -123,7 +123,7 @@ remote_fields = ["prompt_summary", "repo_profile", "task_state"]
 				scope := `{"type":"choice","choice":"one_known_edit","probabilities":{"one_known_edit":1,"specified_implementation":0,"open_investigation":0,"unclear":0},"confidence":1}`
 				return jevFixtureResponse(`{"answers":{"scope":` + scope + `}}`), nil
 			})}
-			s := promptSession{cwd: repo, policyPath: path, currentPolicy: p, jevClient: client}
+			s := promptSession{cwd: repo, policyPath: path, currentPolicy: p, classifierClient: client}
 			s.setupOrdinary = func(current policy) error {
 				if s.server == nil {
 					if len(waitingHosts) == 0 {

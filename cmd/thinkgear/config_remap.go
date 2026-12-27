@@ -192,7 +192,7 @@ func replacePolicy(path string, expected, updated []byte) error {
 		return err
 	}
 	if !bytes.Equal(current, expected) {
-		return errors.New("user policy changed during setup. Run thinkgear codex again")
+		return errors.New("user policy changed during setup. Rerun the command")
 	}
 	if err := os.Rename(lock.Name(), path); err != nil {
 		return err

@@ -89,7 +89,16 @@ func (d routeDecision) explain() string {
 		} else {
 			fmt.Fprintf(&out, "\n  Configured · %s · %s effort", d.configured.model, d.configured.effort)
 		}
-		fmt.Fprint(&out, "\n  Observed · unknown")
+		if d.turn.reroute.To == "" {
+			fmt.Fprint(&out, "\n  Observed · unknown")
+		} else {
+			fmt.Fprintf(&out, "\n  Observed · %s (Codex reported a reroute from %s; effort unknown)", d.turn.reroute.To, d.turn.reroute.From)
+		}
+		if usage := d.turn.usage; usage == nil {
+			fmt.Fprint(&out, "\n  Latest token usage · unknown")
+		} else {
+			fmt.Fprintf(&out, "\n  Latest token usage · %d input (%d cached) · %d output", usage.Input, usage.Cached, usage.Output)
+		}
 	}
 	return out.String()
 }

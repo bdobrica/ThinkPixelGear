@@ -87,8 +87,8 @@ const (
 )
 
 type taskState struct {
-	hasPriorPrompt bool
-	resolution     taskResolution
+	hasPriorTurn bool
+	resolution   taskResolution
 }
 
 type routeChoice struct {
@@ -118,7 +118,7 @@ type routeDecision struct {
 	turn            hostTurn
 }
 
-const followupCondition = "same task with a prior prompt"
+const followupCondition = "same task with a prior turn"
 
 func (r routeChoice) String() string {
 	return fmt.Sprintf("%s slot · %s · %s effort (%s · %s)", r.slot, r.model, r.effort, r.rule, r.choice)
@@ -155,12 +155,12 @@ func scopeChoice(text string, repo repoFacts) string {
 func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, models ordinaryBindings) (routeDecision, taskState) {
 	text := strings.ToLower(strings.TrimSpace(prompt))
 	scope := scopeChoice(text, repo)
-	followup := prior.hasPriorPrompt && continuationText.MatchString(text)
-	next := taskState{hasPriorPrompt: true}
+	followup := prior.hasPriorTurn && continuationText.MatchString(text)
+	next := taskState{hasPriorTurn: true}
 	switch {
 	case scope == "open_investigation" || unresolvedText.MatchString(text):
 		next.resolution = openInvestigation
-	case knownText.MatchString(text):
+	case scope == "one_known_edit" || knownText.MatchString(text):
 		next.resolution = knownFix
 	case followup:
 		next.resolution = prior.resolution
@@ -176,8 +176,8 @@ func (r localRubrics) evaluate(prompt string, repo repoFacts, prior taskState, m
 	followupResult := &decision.path[1]
 	decisiveRule, decisiveChoice := r.scope.ID, scope
 	switch {
-	case !prior.hasPriorPrompt:
-		followupResult.skipped = "no prior prompt"
+	case !prior.hasPriorTurn:
+		followupResult.skipped = "no prior turn"
 	case !followup:
 		followupResult.skipped = "no same-task cue"
 	default:

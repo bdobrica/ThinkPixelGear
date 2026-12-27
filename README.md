@@ -16,7 +16,7 @@ go run ./cmd/thinkgear codex
 
 `thinkgear codex` checks the `low`, `medium` and `high` slots against the installed Codex App Server's catalog. If a configured model or effort is unavailable, choose from the options shown. You can use the same model in several slots. Press Enter to cancel setup. Once all three slots resolve, ThinkPixelGear saves your explicit choices, prints the bindings and opens the prompt loop.
 
-Type a prompt to see its decision ID, selected slot, model, effort and decisive rule. Codex receives the original input and streams its answer. Enter `/why` to see the last decision’s rules, weighted scores, cutoffs and turn status. Run `go run ./cmd/thinkgear tree` to see the built-in rules and configured ordinary bindings offline.
+Type a prompt to see its decision ID, selected slot, model, effort and decisive rule. Codex receives the original input and streams its answer. Enter `/why` to see the last decision’s rules, weighted scores, cutoffs, turn status and any reported token usage or reroute. Run `go run ./cmd/thinkgear tree` to see the built-in rules and configured ordinary bindings offline.
 
 The first prompt that passes disclosure checks opens an idle, ephemeral Codex thread. In the default strict mode, ThinkPixelGear reads the settings, updates them if needed and checks that Codex reports the requested model and effort. It holds the prompt when it cannot verify the pair. Run `thinkgear codex --single-request` to send the model and effort with the original input in one request. That mode has no separate settings acknowledgment.
 
@@ -54,7 +54,7 @@ Suppose the README includes a `--timeout 10` example. Substitute a real flag fro
 | “Why does that flag sometimes get ignored? Trace the path from parsing through config loading.” | High · high | The cause and affected files are unknown |
 | Optional follow-up — “Add the missing example for the case you found.” | Low · low | The investigation settled the behavior |
 
-The agent replies and edits files as usual. ThinkPixelGear prints a short explanation beside each turn. The explanation stays out of the model input. Enter `/why` to inspect the last decision without submitting another prompt.
+After the edit, run `git diff` and check that only the README example changed. After the investigation, compare the answer with the parsing and config code. Enter `/why` after each turn to compare the requested pair with Codex’s settings readback, any reported reroute and the latest token counts. The observed model stays `unknown` when Codex reports no reroute. Use `/status` to check the thread ID across both turns.
 
 ## Inspect a decision
 

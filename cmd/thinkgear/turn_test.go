@@ -60,6 +60,7 @@ while IFS= read -r line; do
         case "$turn" in
           1)
             printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"message-1","delta":"Streamed "}}'
+            printf '%s\n' '{"method":"model/rerouted","params":{"threadId":"fixture-thread","turnId":"turn-1","fromModel":"gpt-6-luna","toModel":"gpt-6.2-sol","reason":"highRiskCyberActivity"}}'
             printf '{"id":%s,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}\n' "$id"
             printf '%s\n' '{"method":"turn/completed","params":{"threadId":"foreign-thread","turn":{"id":"turn-1","status":"completed"}}}'
             printf '%s\n' '{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"id":"stale-turn","status":"completed"}}}'
@@ -68,18 +69,25 @@ while IFS= read -r line; do
             ;;
           2)
             printf '{"id":%s,"result":{"turn":{"id":"turn-2","status":"inProgress"}}}\n' "$id"
+            printf '%s\n' '{"method":"model/rerouted","params":{"threadId":"fixture-thread","turnId":"turn-1","fromModel":"gpt-6-luna","toModel":"stale-model"}}'
+            printf '%s\n' '{"method":"model/rerouted","params":{"threadId":"foreign-thread","turnId":"turn-2","fromModel":"gpt-6.2-astra","toModel":"foreign-model"}}'
+            printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-2","tokenUsage":{"last":{"inputTokens":23,"cachedInputTokens":0,"outputTokens":7}}}}'
             printf '%s\n' '{"id":44,"method":"item/commandExecution/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-2","itemId":"cancel-cmd","cwd":"/sample/repo","command":"printf cancel"}}'
             ;;
           *) exit 8;;
         esac
         ;;
       *'"id":"cmd"'*)
+        printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":10,"cachedInputTokens":0,"outputTokens":2}}}}'
         printf '%s\n' '{"method":"serverRequest/resolved","params":{"threadId":"fixture-thread","requestId":"cmd"}}'
         printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"cmd","type":"commandExecution"}}}'
         printf '%s\n' '{"method":"item/started","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"patch","type":"fileChange","changes":[{"path":"README.md","kind":{"type":"update"},"diff":"-10\n+30"}]}}}'
         printf '%s\n' '{"id":43,"method":"item/fileChange/requestApproval","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"patch"}}'
         ;;
       *'"id":43,'*)
+        printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":101,"cachedInputTokens":80,"outputTokens":15},"total":{"inputTokens":111,"cachedInputTokens":80,"outputTokens":17}}}}'
+        printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":222,"outputTokens":22}}}}'
+        printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"threadId":"foreign-thread","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":333,"cachedInputTokens":300,"outputTokens":33}}}}'
         printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"patch","type":"fileChange"}}}'
         printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","turnId":"turn-1","itemId":"message-1","delta":"answer."}}'
         printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"turn-1","item":{"id":"message-1","type":"agentMessage","text":"Streamed answer."}}}'
@@ -114,12 +122,17 @@ done
 				"Codex turn turn-1 · completed.\nthinkgear> Decision t1",
 				"Codex turn turn-2 · interrupted.\nthinkgear> Ordinary session. Codex thread fixture-thread is idle.",
 				"Decision t2", "Cancellation requested",
+				"followup · investigation · weight 2",
+				"Observed · gpt-6.2-sol (Codex reported a reroute from gpt-6-luna; effort unknown)\n  Latest token usage · 101 input (80 cached) · 15 output",
+				"Observed · unknown\n  Latest token usage · 23 input (0 cached) · 7 output",
 			} {
 				if !strings.Contains(out.String(), text) {
 					t.Errorf("missing %q in %s", text, &out)
 				}
 			}
 			if strings.Contains(out.String(), "Streamed answer.") || strings.Contains(out.String(), "FOREIGN OUTPUT") ||
+				strings.Contains(out.String(), "stale-model") || strings.Contains(out.String(), "foreign-model") ||
+				strings.Contains(out.String(), "highRiskCyberActivity") ||
 				strings.Count(out.String(), "Recommendation ·") != 2 || diagnostics.Len() != 0 {
 				t.Fatalf("unexpected output: %s (%s)", &out, &diagnostics)
 			}

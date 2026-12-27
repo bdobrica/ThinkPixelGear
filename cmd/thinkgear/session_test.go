@@ -76,30 +76,24 @@ done
 		t.Fatal(err)
 	}
 	for message, count := range map[string]int{
-		"Ordinary session. No Codex thread or turn is active.":                             1,
-		"Ordinary session. Codex thread fixture-thread is idle.":                           1,
-		"No routing decision yet.":                                                         3,
-		"Held locally. The prompt appears to contain a credential.":                        2,
-		"Held locally. The prompt names a protected path.":                                 2,
-		"Held locally. " + sensitiveHold:                                                   1,
-		"Held locally. " + privateHold:                                                     4,
-		"Prompt passed local checks.":                                                      6,
-		"Held locally. Codex does not support thread/read for settings readback.":          10,
-		"Configured · unknown":                                                             4,
-		"Observed · unknown":                                                               4,
-		"Recommendation · low slot · gpt-6-luna · low effort (scope · one_known_edit)":     1,
-		"Recommendation · low slot · gpt-6-luna · low effort (followup · known_fix)":       1,
-		"Decision t3 · low slot · gpt-6-luna · low effort (followup · known_fix)":          2,
-		"followup · known_fix · weight 2 · C=0.1 R=0.2":                                    2,
-		"C=0.7 / 3 = 0.233333 · R=0.9 / 3 = 0.3":                                           2,
-		"Recommendation · high slot · gpt-6-luna · high effort (followup · investigation)": 1,
-		"Decision t5 · high slot · gpt-6-luna · high effort (followup · investigation)":    1,
-		"followup · investigation · weight 2 · C=0.95 R=0.9":                               1,
-		"C=2.4 / 3 = 0.8 · R=2.3 / 3 = 0.766667":                                           1,
-		"Recommendation · medium slot · gpt-6-luna · medium effort (scope · unclear)":      2,
-		"Decision t6 · medium slot · gpt-6-luna · medium effort (scope · unclear)":         1,
-		"followup · skipped (no prior prompt)":                                             1,
-		"C=0.5 / 1 = 0.5 · R=0.5 / 1 = 0.5":                                                1,
+		"Ordinary session. No Codex thread or turn is active.":                         1,
+		"Ordinary session. Codex thread fixture-thread is idle.":                       1,
+		"No routing decision yet.":                                                     3,
+		"Held locally. The prompt appears to contain a credential.":                    2,
+		"Held locally. The prompt names a protected path.":                             2,
+		"Held locally. " + sensitiveHold:                                               1,
+		"Held locally. " + privateHold:                                                 4,
+		"Prompt passed local checks.":                                                  6,
+		"Held locally. Codex does not support thread/read for settings readback.":      10,
+		"Configured · unknown":                                                         4,
+		"Observed · unknown":                                                           4,
+		"Recommendation · low slot · gpt-6-luna · low effort (scope · one_known_edit)": 1,
+		"Decision t3 · medium slot · gpt-6-luna · medium effort (scope · unclear)":     2,
+		"Decision t5 · medium slot · gpt-6-luna · medium effort (scope · unclear)":     1,
+		"Recommendation · medium slot · gpt-6-luna · medium effort (scope · unclear)":  4,
+		"Decision t6 · medium slot · gpt-6-luna · medium effort (scope · unclear)":     1,
+		"followup · skipped (no prior turn)":                                           4,
+		"C=0.5 / 1 = 0.5 · R=0.5 / 1 = 0.5":                                            4,
 	} {
 		if got := strings.Count(out.String(), message); got != count {
 			t.Errorf("%q occurred %d times, want %d in %q", message, got, count, &out)
@@ -142,7 +136,7 @@ func TestTreeRunsOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{
-		"scope · always · weight 1", "followup · same task with a prior prompt · weight 2",
+		"scope · always · weight 1", "followup · same task with a prior turn · weight 2",
 		"one_known_edit", "C=0.1 R=0.2", "high >= 0.66", "openai/gpt-6-luna",
 	} {
 		if !strings.Contains(out.String(), line) {
@@ -151,6 +145,36 @@ func TestTreeRunsOffline(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "thinkgear")); !os.IsNotExist(err) {
 		t.Fatalf("tree initialized user config: %v", err)
+	}
+}
+
+func TestFollowupUsesPriorTask(t *testing.T) {
+	rubrics, err := bundledRubrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := decodePolicy(defaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := repoFacts{readme: true}
+	for _, trial := range []struct {
+		prompt   string
+		slot     string
+		followup string
+	}{
+		{"Change the documented flag from 10 to 30.", "low", "known_fix"},
+		{"Investigate why the timeout is ignored.", "high", "investigation"},
+	} {
+		_, prior := rubrics.evaluate(trial.prompt, repo, taskState{}, policy.Models)
+		decision, _ := rubrics.evaluate("Keep going.", repo, prior, policy.Models)
+		if decision.slot != trial.slot || decision.rule != "followup" || decision.choice != trial.followup {
+			t.Errorf("same-task continuation after %q: got %s, want %s via %s", trial.prompt, decision.String(), trial.slot, trial.followup)
+		}
+		decision, _ = rubrics.evaluate("Add a new flag in cli.go.", repo, prior, policy.Models)
+		if decision.path[1].skipped != "no same-task cue" {
+			t.Errorf("new objective after %q: %s", trial.prompt, decision.explain())
+		}
 	}
 }
 

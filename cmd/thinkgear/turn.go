@@ -14,8 +14,21 @@ import (
 const turnReplyTimeout = 30 * time.Second
 
 type hostTurn struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	reroute modelReroute
+	usage   *turnUsage
+}
+
+type modelReroute struct {
+	From string `json:"fromModel"`
+	To   string `json:"toModel"`
+}
+
+type turnUsage struct {
+	Input  int64 `json:"inputTokens"`
+	Cached int64 `json:"cachedInputTokens"`
+	Output int64 `json:"outputTokens"`
 }
 
 func (t hostTurn) String() string {
@@ -40,6 +53,8 @@ type turnEvent struct {
 type liveTurn struct {
 	server          *appServer
 	threadID, id    string
+	reroute         modelReroute
+	usage           *turnUsage
 	out             io.Writer
 	approvalNumber  *int
 	approvals       []turnApproval
@@ -65,11 +80,12 @@ func (s *appServer) runTurn(params turnStartParams, in *promptInput, out io.Writ
 		return hostTurn{}, fmt.Errorf("Codex delivery unknown: %w", err)
 	}
 	status, err := turn.waitForCompletion(queued, in, interrupt)
+	result := hostTurn{ID: turn.id, Status: status, reroute: turn.reroute, usage: turn.usage}
 	if err != nil {
 		_ = turn.breakLine()
-		return hostTurn{ID: turn.id}, fmt.Errorf("Codex turn outcome unknown: %w", err)
+		return result, fmt.Errorf("Codex turn outcome unknown: %w", err)
 	}
-	return hostTurn{ID: turn.id, Status: status}, nil
+	return result, nil
 }
 
 func (t *liveTurn) waitForStart(requestID string, interrupt <-chan os.Signal) ([]rpcMessage, error) {
@@ -234,6 +250,24 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		return "", nil
 	}
 	switch msg.Method {
+	case "model/rerouted":
+		var reroute modelReroute
+		if json.Unmarshal(msg.Params, &reroute) == nil && validReportedModel(reroute.From) && validReportedModel(reroute.To) {
+			t.reroute = reroute
+		}
+	case "thread/tokenUsage/updated":
+		var report struct {
+			TokenUsage struct {
+				Last turnUsage `json:"last"`
+			} `json:"tokenUsage"`
+		}
+		report.TokenUsage.Last = turnUsage{Input: -1, Cached: -1, Output: -1}
+		if json.Unmarshal(msg.Params, &report) == nil {
+			last := &report.TokenUsage.Last
+			if last.Input >= 0 && last.Cached >= 0 && last.Output >= 0 {
+				t.usage = last
+			}
+		}
 	case "item/started":
 		if event.Item.Type == "fileChange" {
 			t.fileChanges[event.Item.ID] = event.Item.Changes
@@ -256,6 +290,10 @@ func (t *liveTurn) handleEvent(msg rpcMessage) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+func validReportedModel(id string) bool {
+	return len(id) <= 128 && validBindingValue(id) && !credentialText.MatchString(id)
 }
 
 func (t *liveTurn) breakLine() error {

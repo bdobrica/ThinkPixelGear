@@ -188,7 +188,8 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
 
-	s.lastDecision, s.task = s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
+	recommendation, nextTask := s.rubrics.evaluate(input, s.disclosure.repoFacts(), s.task, s.bindings)
+	s.lastDecision = recommendation
 	s.nextDecisionID++
 	decision := &s.lastDecision
 	decision.id = s.nextDecisionID
@@ -216,6 +217,12 @@ func (s *promptSession) submitPrompt(input string, lines *promptInput, out io.Wr
 	if err != nil {
 		return err
 	}
+	// A terminal event records the host outcome. Task resolution still comes
+	// from the user's wording, and an unfinished known step needs fresh evidence.
+	if decision.turn.Status != "completed" && nextTask.resolution == knownFix {
+		nextTask.resolution = resolutionUnknown
+	}
+	s.task = nextTask
 	_, err = fmt.Fprintln(out, decision.turn)
 	return err
 }

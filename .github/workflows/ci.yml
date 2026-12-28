@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run Go tests
+        run: go test -race -count=1 ./...
+
+  package-smoke:
+    name: Release packaging smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Package all release targets
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          sh scripts/package-release.sh v0.0.0-ci "https://github.com/${REPO}/releases/download/v0.0.0-ci" dist
+          (cd dist && sha256sum -c SHA256SUMS)
+          if grep -q '@[A-Z0-9_]*@' dist/install.sh; then
+            echo "Unexpanded template placeholder found in dist/install.sh" >&2
+            exit 1
+          fi

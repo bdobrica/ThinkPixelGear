@@ -16,11 +16,23 @@ install_thinkgear() (
 
     platform="$(uname -s)/$(uname -m)"
     case "$platform" in
-        Linux/x86_64)
-            url='@URL@'
-            expected='@SHA256@'
+        Linux/x86_64|Linux/amd64)
+            url='@URL_LINUX_AMD64@'
+            expected='@SHA256_LINUX_AMD64@'
             ;;
-        *) fail "Unsupported platform: $platform. This release supports Linux amd64." ;;
+        Linux/aarch64|Linux/arm64)
+            url='@URL_LINUX_ARM64@'
+            expected='@SHA256_LINUX_ARM64@'
+            ;;
+        Darwin/x86_64|Darwin/amd64)
+            url='@URL_DARWIN_AMD64@'
+            expected='@SHA256_DARWIN_AMD64@'
+            ;;
+        Darwin/arm64|Darwin/aarch64)
+            url='@URL_DARWIN_ARM64@'
+            expected='@SHA256_DARWIN_ARM64@'
+            ;;
+        *) fail "Unsupported platform: $platform. Supported targets: Linux and macOS (amd64, arm64)." ;;
     esac
 
     case "${HOME-}" in
@@ -48,7 +60,8 @@ install_thinkgear() (
     [ "${sum%% *}" = "$expected" ] || fail 'Binary SHA-256 mismatch.'
     chmod 0755 "$staged"
     config=$("$staged" "$@" config init) || fail 'Config initialization failed.'
-    mv -fT -- "$staged" "$bin_dir/thinkgear"
+    [ ! -d "$bin_dir/thinkgear" ] || fail "$bin_dir/thinkgear is a directory."
+    mv -f -- "$staged" "$bin_dir/thinkgear"
 
     printf 'Installed ThinkPixelGear %s\nExecutable: %s\nConfig: %s\n' \
         '@VERSION@' "$bin_dir/thinkgear" "$config"

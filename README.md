@@ -21,11 +21,14 @@ export PATH="$HOME/.local/bin:$PATH"
 thinkgear config init
 ```
 
-If you have the HTTPS address of a packaged Linux amd64 release's installer, set `THINKGEAR_INSTALL_URL` to that address and run the command below. The installer verifies the binary's checksum, installs it under `~/.local/bin` and preserves an existing policy. [Release packaging](docs/adr/001_standalone_cli.md)
+On Linux or macOS (`amd64` or `arm64`), install the latest published GitHub Release directly:
 
 ```sh
-curl -q -fsSL --proto '=https' --proto-redir '=https' "$THINKGEAR_INSTALL_URL" | sh
+curl -q -fsSL --proto '=https' --proto-redir '=https' \
+  https://github.com/bdobrica/ThinkPixelGear/releases/latest/download/install.sh | sh
 ```
+
+To install a specific version tag, replace `latest/download` with `download/vX.Y.Z`. The installer verifies the downloaded binary's SHA-256 checksum before execution, installs it under `~/.local/bin`, and preserves any existing policy. [Release packaging](docs/adr/001_standalone_cli.md)
 
 Switch to the project you want to work on and run `thinkgear codex`. The launcher checks its three slots against the installed Codex catalog. If a model or effort is unavailable, choose from the options shown. You can reuse the same model in several slots. App Server behavior was verified with Codex CLI 0.180.0. Use `thinkgear codex --catalog` to list the models and efforts your installed Codex advertises.
 

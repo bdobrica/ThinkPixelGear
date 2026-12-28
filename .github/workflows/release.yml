@@ -1,0 +1,150 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (for example, v0.1.0)"
+        required: true
+        type: string
+      draft:
+        description: "Create the GitHub Release as a draft"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve and validate release tag
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          else
+            tag="$INPUT_TAG"
+          fi
+          case "$tag" in
+            v[A-Za-z0-9._+-]*)
+              case "${tag#v}" in
+                *[!A-Za-z0-9._+-]*)
+                  echo "Invalid release tag: $tag" >&2
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "Release tag must start with 'v' and contain only letters, digits, dots, underscores, pluses or hyphens: $tag" >&2
+              exit 1
+              ;;
+          esac
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Verify before packaging
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Package release assets
+        env:
+          VERSION: ${{ steps.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          asset_base_url="https://github.com/${REPO}/releases/download/${VERSION}"
+          sh scripts/package-release.sh "$VERSION" "$asset_base_url" dist
+          (cd dist && sha256sum -c SHA256SUMS)
+          if grep -q '@[A-Z0-9_]*@' dist/install.sh; then
+            echo "Unexpanded template placeholder found in dist/install.sh" >&2
+            exit 1
+          fi
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: thinkgear-${{ steps.version.outputs.tag }}
+          path: dist/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          IS_DRAFT: ${{ github.event.inputs.draft }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          notes_file=$(mktemp)
+          trap 'rm -f -- "$notes_file"' EXIT
+          cat > "$notes_file" <<EOF
+          ## Install
+
+          Linux and macOS (\`amd64\` and \`arm64\`):
+
+          \`\`\`sh
+          curl -q -fsSL --proto '=https' --proto-redir '=https' \\
+            https://github.com/${REPO}/releases/download/${VERSION}/install.sh | sh
+          \`\`\`
+
+          Or always install the latest release:
+
+          \`\`\`sh
+          curl -q -fsSL --proto '=https' --proto-redir '=https' \\
+            https://github.com/${REPO}/releases/latest/download/install.sh | sh
+          \`\`\`
+
+          The installer verifies the downloaded binary against its embedded SHA-256 digest before execution, installs \`thinkgear\` into \`~/.local/bin\`, and preserves any existing policy.
+          EOF
+
+          set -- "$VERSION" \
+            dist/install.sh \
+            dist/SHA256SUMS \
+            dist/thinkgear-linux-amd64 \
+            dist/thinkgear-linux-arm64 \
+            dist/thinkgear-darwin-amd64 \
+            dist/thinkgear-darwin-arm64 \
+            --title "$VERSION" \
+            --notes-file "$notes_file" \
+            --generate-notes
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            set -- "$@" --verify-tag
+          else
+            set -- "$@" --target "$TARGET_SHA"
+          fi
+
+          if [ "$IS_DRAFT" = "true" ]; then
+            set -- "$@" --draft
+          fi
+
+          case "$VERSION" in
+            *-*) set -- "$@" --prerelease ;;
+          esac
+
+          gh release create "$@"
